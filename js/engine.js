@@ -1,0 +1,275 @@
+/* جدول رجب: منطق الحفظ (بدون واجهة حتى يمكن اختباره وحده)
+ *
+ * الفكرة: جدول الضرب من ٢ إلى ١٠ هو ٤٥ حقيقة فقط، لأن ٣×٧ هي نفسها ٧×٣.
+ * كل حقيقة لها مستوى من ٠ إلى ٥:
+ *   ٠ جديدة، ١-٢ يتعلمها، ٣ ملوّنة (حفظها)، ٤ تثبيت، ٥ ذهبية (ثبتت على أيام متباعدة).
+ * الصعود يحتاج إجابة صحيحة وسريعة. الخطأ ينزل مستويين ويصير «دَينًا»
+ * يرجع للطالب داخل نفس التمرين حتى يجيبه صحيحًا مرتين.
+ */
+(function (root) {
+  'use strict';
+
+  var ORDER = [2, 10, 5, 3, 4, 9, 6, 7, 8]; // ترتيب تقديم الجداول من الأسهل
+  var FAST_MS = 4000;                      // الإجابة السريعة = حفظ حقيقي لا عدّ على الأصابع
+  var GAP = { 3: 1, 4: 3, 5: 10 };         // بعد كم يوم ترجع الحقيقة للمراجعة
+
+  function key(a, b) { return a <= b ? a + 'x' + b : b + 'x' + a; }
+  function parse(k) { var p = k.split('x'); return [+p[0], +p[1]]; }
+
+  var FACTS = (function () {
+    var seen = {}, out = [];
+    ORDER.forEach(function (t) {
+      for (var n = 2; n <= 10; n++) {
+        var k = key(t, n);
+        if (!seen[k]) { seen[k] = 1; out.push(k); }
+      }
+    });
+    return out;
+  })();
+
+  function today(now) {
+    var d = new Date(now || Date.now());
+    return Math.floor((d.getTime() - d.getTimezoneOffset() * 60000) / 86400000);
+  }
+
+  function newState() {
+    return {
+      v: 1, facts: {}, stars: 0,
+      streak: { n: 0, last: 0 },
+      best: { sprint: 0 }, stamps: {},
+      name: '', digits: 'ar', sound: true
+    };
+  }
+
+  function get(state, k) {
+    return state.facts[k] || (state.facts[k] = { lv: 0, due: 0, n: 0, ok: 0, bad: 0, ms: 0 });
+  }
+
+  function grade(state, k, correct, ms, day) {
+    var f = get(state, k), before = f.lv, fast = !!correct && ms <= FAST_MS;
+    f.n++;
+    if (correct) {
+      f.ok++;
+      f.ms = f.ms ? Math.round(f.ms * 0.6 + ms * 0.4) : Math.round(ms);
+      if (f.lv === 0) f.lv = fast ? 2 : 1;
+      else if (fast) {
+        if (f.lv < 3) f.lv++;
+        else if (f.lv < 5 && day >= f.due) f.lv++; // التثبيت لا يتم إلا في يوم لاحق
+      }
+      if (f.lv >= 3 && (f.lv !== before || day >= f.due)) f.due = day + GAP[f.lv];
+      state.stars += fast ? 2 : 1;
+    } else {
+      f.bad++;
+      f.lv = Math.max(1, f.lv - 2);
+      if (f.lv >= 3) f.due = day;
+    }
+    return {
+      before: before, after: f.lv, fast: fast,
+      colored: before < 3 && f.lv >= 3,
+      gold: before < 5 && f.lv === 5,
+      lost: before >= 3 && f.lv < 3
+    };
+  }
+
+  function counts(state, day) {
+    var c = { seen: 0, learning: 0, colored: 0, gold: 0, due: 0 };
+    FACTS.forEach(function (k) {
+      var f = state.facts[k];
+      if (!f || !f.lv) return;
+      c.seen++;
+      if (f.lv < 3) c.learning++;
+      else {
+        c.colored++;
+        if (f.lv === 5) c.gold++;
+        if (f.due <= day) c.due++;
+      }
+    });
+    return c;
+  }
+
+  function markDay(state, day) {
+    var s = state.streak;
+    if (s.last === day) return;
+    s.n = s.last === day - 1 ? s.n + 1 : 1;
+    s.last = day;
+  }
+  function streakNow(state, day) {
+    return state.streak.last >= day - 1 ? state.streak.n : 0;
+  }
+
+  function shuffle(arr, rand) {
+    rand = rand || Math.random;
+    for (var i = arr.length - 1; i > 0; i--) {
+      var j = Math.floor(rand() * (i + 1)), t = arr[i];
+      arr[i] = arr[j]; arr[j] = t;
+    }
+    return arr;
+  }
+
+  function tableKeys(t) {
+    var out = [];
+    for (var n = 2; n <= 10; n++) out.push(key(t, n));
+    return out;
+  }
+
+  /* ثلاثة اختيارات لتحدي اثنين: الناتج الصحيح وجاران له من الجدول */
+  function options(a, b, rand) {
+    var p = a * b, seen = {}, near = [], far = [];
+    seen[p] = 1;
+    function add(list, v) { if (v > 0 && v <= 100 && !seen[v]) { seen[v] = 1; list.push(v); } }
+    [a * (b + 1), a * (b - 1), (a + 1) * b, (a - 1) * b].forEach(function (v) { add(near, v); });
+    [p + 10, p - 10, p + 2, p - 2].forEach(function (v) { add(far, v); });
+    var c = shuffle(near, rand).concat(shuffle(far, rand));
+    return shuffle([p, c[0], c[1]], rand);
+  }
+
+  /* ---------- التمرين ---------- */
+  function Session(state, opts) {
+    opts = opts || {};
+    this.s = state;
+    this.mode = opts.mode || 'smart';      // smart | table | missing | sprint
+    this.day = opts.day || today();
+    this.rand = opts.rand || Math.random;
+    this.keys = opts.keys ? opts.keys.slice() : FACTS.slice();
+    if (this.mode === 'table') shuffle(this.keys, this.rand);
+    this.len = this.mode === 'table' ? this.keys.length : (opts.len || 20);
+    this.asked = 0; this.step = 0; this.last = null;
+    this.debts = []; this.newCount = 0;
+    this.total = 0; this.correct = 0; this.fast = 0;
+    this.colored = []; this.gold = []; this.miss = {};
+  }
+
+  Session.prototype._q = function (k, flags) {
+    var p = parse(k), f = get(this.s, k), r = this.rand;
+    var a = p[0], b = p[1];
+    if (r() < 0.5) { a = p[1]; b = p[0]; }
+    var missing = this.mode === 'missing' ||
+      (this.mode === 'smart' && f.lv >= 3 && !flags.debt && r() < 0.3);
+    var hide = missing ? (r() < 0.5 ? 0 : 1) : 2;
+    var teach = this.mode === 'smart' && f.lv === 0 && f.n === 0;
+    if (teach) this.newCount++;
+    this.last = k;
+    return {
+      k: k, a: a, b: b, hide: hide,
+      answer: [a, b, a * b][hide],
+      teach: teach, debt: !!flags.debt, spacer: !!flags.spacer
+    };
+  };
+
+  Session.prototype._other = function (list) {
+    var last = this.last, c = list.filter(function (k) { return k !== last; });
+    return c.length ? c[Math.floor(this.rand() * c.length)] : null;
+  };
+
+  Session.prototype._pickSmart = function () {
+    var st = this.s, day = this.day, due = [], learning = [], fresh = [], strong = [];
+    FACTS.forEach(function (k) {
+      var f = st.facts[k], lv = f ? f.lv : 0;
+      if (lv === 0) fresh.push(k);
+      else if (lv < 3) learning.push(k);
+      else if (f.due <= day) due.push(k);
+      else strong.push(k);
+    });
+    // لا نفتح بلاطة جديدة والطالب ما زال يتعلم أربعًا
+    var canNew = fresh.length && learning.length < 4 && this.newCount < 8;
+    var pools = [];
+    if (due.length) pools.push([due, 4]);
+    if (learning.length) pools.push([learning, 4]);
+    if (canNew) pools.push([[fresh[0]], learning.length < 2 ? 5 : 2]);
+    if (strong.length) pools.push([strong, 1]);
+
+    var self = this, usable = [], sum = 0;
+    pools.forEach(function (p) {
+      var k = self._other(p[0]);
+      if (k) { usable.push([k, p[1]]); sum += p[1]; }
+    });
+    if (!usable.length) return this._other(FACTS);
+    var roll = this.rand() * sum;
+    for (var i = 0; i < usable.length; i++) {
+      roll -= usable[i][1];
+      if (roll < 0) return usable[i][0];
+    }
+    return usable[usable.length - 1][0];
+  };
+
+  Session.prototype._pickWeak = function () {
+    // من القائمة، مع ميل للأضعف
+    var a = this._other(this.keys) || this.keys[0];
+    var b = this._other(this.keys) || a;
+    return get(this.s, a).lv <= get(this.s, b).lv ? a : b;
+  };
+
+  Session.prototype.next = function () {
+    this.step++;
+    var i, d;
+    if (this.mode === 'sprint') { this.asked++; return this._q(this._pickWeak(), {}); }
+
+    for (i = 0; i < this.debts.length; i++) {
+      d = this.debts[i];
+      if (d.at <= this.step && d.k !== this.last) return this._q(d.k, { debt: true });
+    }
+    if (this.asked >= this.len) {
+      // لا نطيل على الطالب: ما بقي من ديون مستواه منخفض وسيرجع أول التمرين القادم
+      if (!this.debts.length || this.total >= this.len * 2) return null;
+      for (i = 0; i < this.debts.length; i++) {
+        if (this.debts[i].k !== this.last) return this._q(this.debts[i].k, { debt: true });
+      }
+      return this._q(this._other(FACTS), { spacer: true }); // فاصل قبل إعادة نفس السؤال
+    }
+    var k = this.mode === 'smart' ? this._pickSmart()
+      : this.mode === 'table' ? this.keys[this.asked]
+      : this._pickWeak();
+    this.asked++;
+    return this._q(k, {});
+  };
+
+  Session.prototype.answer = function (q, value, ms) {
+    var ok = value === q.answer;
+    var g = grade(this.s, q.k, ok, ms, this.day);
+    this.total++;
+    if (ok) { this.correct++; if (g.fast) this.fast++; }
+    if (g.colored && this.colored.indexOf(q.k) < 0) this.colored.push(q.k);
+    if (g.gold) this.gold.push(q.k);
+    if (g.lost) {
+      var at = this.colored.indexOf(q.k);
+      if (at >= 0) this.colored.splice(at, 1);
+    }
+    if (!ok) this.miss[q.k] = (this.miss[q.k] || 0) + 1;
+
+    if (this.mode !== 'sprint') {
+      var idx = -1;
+      for (var i = 0; i < this.debts.length; i++) if (this.debts[i].k === q.k) idx = i;
+      if (!ok) {
+        if (idx < 0) this.debts.push({ k: q.k, at: this.step + 2, need: 2, soft: false });
+        else { this.debts[idx].need = 2; this.debts[idx].at = this.step + 2; this.debts[idx].soft = false; }
+      } else if (idx >= 0) {
+        var d = this.debts[idx];
+        d.need--;
+        if (d.need <= 0) this.debts.splice(idx, 1);
+        else d.at = this.step + 3;
+      } else if (q.teach) {
+        this.debts.push({ k: q.k, at: this.step + 3, need: 1, soft: true }); // تثبيت سريع للجديدة
+      }
+    }
+    return { correct: ok, fast: g.fast, g: g };
+  };
+
+  Session.prototype.summary = function () {
+    var hardest = null, max = 0, m = this.miss;
+    Object.keys(m).forEach(function (k) { if (m[k] > max) { max = m[k]; hardest = k; } });
+    return {
+      total: this.total, correct: this.correct, fast: this.fast,
+      colored: this.colored.slice(), gold: this.gold.slice(),
+      hardest: hardest, flawless: this.total > 0 && !Object.keys(m).length
+    };
+  };
+
+  var api = {
+    FACTS: FACTS, ORDER: ORDER, FAST_MS: FAST_MS,
+    key: key, parse: parse, today: today, newState: newState, get: get,
+    grade: grade, counts: counts, markDay: markDay, streakNow: streakNow,
+    shuffle: shuffle, tableKeys: tableKeys, options: options, Session: Session
+  };
+  if (typeof module !== 'undefined' && module.exports) module.exports = api;
+  else root.RagabEngine = api;
+})(this);

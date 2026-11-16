@@ -1,0 +1,17 @@
+{
+  "name": "جدول رجب",
+  "short_name": "جدول رجب",
+  "description": "احفظ جدول الضرب وأنت تلعب. مجاني وبدون تسجيل.",
+  "lang": "ar",
+  "dir": "rtl",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#f1f4fa",
+  "theme_color": "#2350d8",
+  "icons": [
+    { "src": "icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any maskable" },
+    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" },
+    { "src": "icon.svg", "sizes": "any", "type": "image/svg+xml" }
+  ]
+}
