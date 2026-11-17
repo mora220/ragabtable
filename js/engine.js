@@ -27,6 +27,85 @@
     return out;
   })();
 
+  /* محطات الرحلة: كل جدول يضيف حقائقه الجديدة فقط، فتقصر المحطات كلما تقدّم الطالب
+     (جدول ٢ فيه ٩ جديدة، وجدول ٨ فيه حقيقة واحدة جديدة هي ٨ × ٨) */
+  var STATIONS = (function () {
+    var seen = {};
+    return ORDER.map(function (t) {
+      var own = [];
+      for (var n = 2; n <= 10; n++) {
+        var k = key(t, n);
+        if (!seen[k]) { seen[k] = 1; own.push(k); }
+      }
+      return { t: t, keys: own };
+    });
+  })();
+
+  var RANKS = [
+    { at: 0, name: 'مبتدئ' }, { at: 60, name: 'مستكشف الأرقام' }, { at: 180, name: 'فارس الضرب' },
+    { at: 400, name: 'بطل الجدول' }, { at: 750, name: 'عبقري الضرب' }, { at: 1200, name: 'أسطورة الضرب' }
+  ];
+  function rank(stars) {
+    var i = 0;
+    while (i + 1 < RANKS.length && stars >= RANKS[i + 1].at) i++;
+    var next = RANKS[i + 1] || null;
+    return { i: i, name: RANKS[i].name, next: next, need: next ? next.at - stars : 0,
+      pct: next ? Math.round((stars - RANKS[i].at) / (next.at - RANKS[i].at) * 100) : 100 };
+  }
+
+  function stations(state) {
+    var prevDone = true;
+    return STATIONS.map(function (st, i) {
+      var colored = 0, gold = 0, seen = 0;
+      st.keys.forEach(function (k) {
+        var f = state.facts[k], lv = f ? f.lv : 0;
+        if (lv) seen++;
+        if (lv >= 3) colored++;
+        if (lv === 5) gold++;
+      });
+      var done = colored === st.keys.length;
+      var open = prevDone || seen > 0;
+      var out = { i: i, t: st.t, keys: st.keys, all: tableKeys(st.t), colored: colored, gold: gold,
+        size: st.keys.length, done: done, open: open, stamp: !!state.stamps[st.t] };
+      prevDone = done;
+      return out;
+    });
+  }
+
+  /* أضعف الحقائق أولًا: الأقل مستوى، ثم الأكثر خطأ */
+  function weakest(state, keys, n) {
+    return keys.slice().sort(function (a, b) {
+      var fa = state.facts[a] || { lv: 0, bad: 0 }, fb = state.facts[b] || { lv: 0, bad: 0 };
+      return fa.lv - fb.lv || fb.bad - fa.bad;
+    }).slice(0, n);
+  }
+
+  /* دمج نسختين من التقدّم (الجهاز والسحابة): لكل حقيقة نأخذ النسخة التي أجاب فيها أكثر */
+  function merge(a, b) {
+    if (!a) return b; if (!b) return a;
+    var out = newState(), k;
+    Object.keys(out).forEach(function (x) { out[x] = a[x] !== undefined ? a[x] : out[x]; });
+    out.facts = {};
+    var keys = {};
+    for (k in a.facts) keys[k] = 1;
+    for (k in b.facts) keys[k] = 1;
+    for (k in keys) {
+      var fa = a.facts[k], fb = b.facts[k];
+      out.facts[k] = !fa ? fb : !fb ? fa : (fb.n > fa.n ? fb : fa);
+    }
+    out.stars = Math.max(a.stars || 0, b.stars || 0);
+    out.streak = (b.streak && b.streak.last > (a.streak ? a.streak.last : 0)) ? b.streak : a.streak;
+    out.best = { sprint: Math.max((a.best || {}).sprint || 0, (b.best || {}).sprint || 0) };
+    out.stamps = {};
+    for (k in (a.stamps || {})) out.stamps[k] = 1;
+    for (k in (b.stamps || {})) out.stamps[k] = 1;
+    out.mastered = a.mastered || b.mastered || 0;
+    out.bossBest = Math.max(a.bossBest || 0, b.bossBest || 0);
+    out.games = Math.max(a.games || 0, b.games || 0);
+    out.updatedAt = Math.max(a.updatedAt || 0, b.updatedAt || 0);
+    return out;
+  }
+
   function today(now) {
     var d = new Date(now || Date.now());
     return Math.floor((d.getTime() - d.getTimezoneOffset() * 60000) / 86400000);
@@ -37,7 +116,8 @@
       v: 1, facts: {}, stars: 0,
       streak: { n: 0, last: 0 },
       best: { sprint: 0 }, stamps: {},
-      name: '', digits: 'ar', sound: true
+      name: '', digits: 'ar', sound: true,
+      mastered: 0, bossBest: 0, games: 0, updatedAt: 0
     };
   }
 
@@ -127,12 +207,14 @@
   function Session(state, opts) {
     opts = opts || {};
     this.s = state;
-    this.mode = opts.mode || 'smart';      // smart | table | missing | sprint
+    this.mode = opts.mode || 'smart';      // smart | table | missing | sprint | boss
     this.day = opts.day || today();
     this.rand = opts.rand || Math.random;
     this.keys = opts.keys ? opts.keys.slice() : FACTS.slice();
-    if (this.mode === 'table') shuffle(this.keys, this.rand);
-    this.len = this.mode === 'table' ? this.keys.length : (opts.len || 20);
+    this.fixed = this.mode === 'table' || this.mode === 'boss'; // كل حقيقة مرة واحدة بالترتيب
+    if (this.fixed) shuffle(this.keys, this.rand);
+    this.len = this.fixed ? this.keys.length : (opts.len || 20);
+    this.maxNew = opts.maxNew || 8;
     this.asked = 0; this.step = 0; this.last = null;
     this.debts = []; this.newCount = 0;
     this.total = 0; this.correct = 0; this.fast = 0;
@@ -143,7 +225,7 @@
     var p = parse(k), f = get(this.s, k), r = this.rand;
     var a = p[0], b = p[1];
     if (r() < 0.5) { a = p[1]; b = p[0]; }
-    var missing = this.mode === 'missing' ||
+    var missing = this.mode === 'missing' || (this.mode === 'boss' && r() < 0.25) ||
       (this.mode === 'smart' && f.lv >= 3 && !flags.debt && r() < 0.3);
     var hide = missing ? (r() < 0.5 ? 0 : 1) : 2;
     var teach = this.mode === 'smart' && f.lv === 0 && f.n === 0;
@@ -163,7 +245,7 @@
 
   Session.prototype._pickSmart = function () {
     var st = this.s, day = this.day, due = [], learning = [], fresh = [], strong = [];
-    FACTS.forEach(function (k) {
+    this.keys.forEach(function (k) {
       var f = st.facts[k], lv = f ? f.lv : 0;
       if (lv === 0) fresh.push(k);
       else if (lv < 3) learning.push(k);
@@ -171,7 +253,7 @@
       else strong.push(k);
     });
     // لا نفتح بلاطة جديدة والطالب ما زال يتعلم أربعًا
-    var canNew = fresh.length && learning.length < 4 && this.newCount < 8;
+    var canNew = fresh.length && learning.length < 4 && this.newCount < this.maxNew;
     var pools = [];
     if (due.length) pools.push([due, 4]);
     if (learning.length) pools.push([learning, 4]);
@@ -183,7 +265,7 @@
       var k = self._other(p[0]);
       if (k) { usable.push([k, p[1]]); sum += p[1]; }
     });
-    if (!usable.length) return this._other(FACTS);
+    if (!usable.length) return this._other(this.keys) || this._other(FACTS);
     var roll = this.rand() * sum;
     for (var i = 0; i < usable.length; i++) {
       roll -= usable[i][1];
@@ -214,10 +296,10 @@
       for (i = 0; i < this.debts.length; i++) {
         if (this.debts[i].k !== this.last) return this._q(this.debts[i].k, { debt: true });
       }
-      return this._q(this._other(FACTS), { spacer: true }); // فاصل قبل إعادة نفس السؤال
+      return this._q(this._other(this.keys) || this._other(FACTS), { spacer: true }); // فاصل قبل إعادة نفس السؤال
     }
     var k = this.mode === 'smart' ? this._pickSmart()
-      : this.mode === 'table' ? this.keys[this.asked]
+      : this.fixed ? this.keys[this.asked]
       : this._pickWeak();
     this.asked++;
     return this._q(k, {});
@@ -236,7 +318,7 @@
     }
     if (!ok) this.miss[q.k] = (this.miss[q.k] || 0) + 1;
 
-    if (this.mode !== 'sprint') {
+    if (this.mode !== 'sprint' && this.mode !== 'boss') {
       var idx = -1;
       for (var i = 0; i < this.debts.length; i++) if (this.debts[i].k === q.k) idx = i;
       if (!ok) {
@@ -265,7 +347,8 @@
   };
 
   var api = {
-    FACTS: FACTS, ORDER: ORDER, FAST_MS: FAST_MS,
+    FACTS: FACTS, ORDER: ORDER, FAST_MS: FAST_MS, STATIONS: STATIONS, RANKS: RANKS,
+    rank: rank, stations: stations, weakest: weakest, merge: merge,
     key: key, parse: parse, today: today, newState: newState, get: get,
     grade: grade, counts: counts, markDay: markDay, streakNow: streakNow,
     shuffle: shuffle, tableKeys: tableKeys, options: options, Session: Session

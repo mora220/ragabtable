@@ -1,27 +1,60 @@
-/* جدول رجب: الواجهة. لا خادم ولا تسجيل، والتقدّم محفوظ في متصفح الطالب فقط. */
+/* جدول رجب: الواجهة.
+   الدخول بحسابات منصة الأستاذ محمد رجب (js/cloud.js)، والتقدّم يُحفظ على الجهاز وعلى السحابة معًا. */
 (function () {
   'use strict';
 
   var E = window.RagabEngine;
-  var STORE = 'ragabtable.v1';
   var app = document.getElementById('app');
-  var S = load();
-  var cur = null; // الشاشة الحالية: { key(e), destroy() }
+  var USER = null;          // { code, role: student|parent|admin|guest, name, kids }
+  var KEY = 'ragabtable.v1';
+  var S = E.newState();
+  var cur = null;           // الشاشة الحالية: { tap, act, key, again, destroy }
+  var loginErr = '';
+  var cloudErr = false;
 
-  function load() {
+  /* ---------- التخزين والمزامنة ---------- */
+  function readLocal(k) {
     try {
-      var o = JSON.parse(localStorage.getItem(STORE) || 'null');
+      var o = JSON.parse(localStorage.getItem(k) || 'null');
       if (o && o.v === 1) {
         var base = E.newState();
-        Object.keys(o).forEach(function (k) { base[k] = o[k]; });
+        Object.keys(o).forEach(function (x) { base[x] = o[x]; });
         return base;
       }
-    } catch (e) { /* تخزين غير متاح: نكمل بدون حفظ */ }
-    return E.newState();
+    } catch (e) { /* تخزين غير متاح */ }
+    return null;
   }
+  function writeLocal() {
+    try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) { /* نكمل */ }
+  }
+  var pushT = 0;
   function save() {
-    try { localStorage.setItem(STORE, JSON.stringify(S)); } catch (e) { /* نكمل */ }
+    S.updatedAt = Date.now();
+    writeLocal();
+    if (USER && USER.role !== 'guest' && window.RT && RT.ok) {
+      clearTimeout(pushT);
+      pushT = setTimeout(push, 2500);
+    }
   }
+  function push() {
+    clearTimeout(pushT); pushT = 0;
+    if (!USER || USER.role === 'guest' || !window.RT || !RT.ok) return;
+    var day = E.today(), c = E.counts(S, day);
+    RT.save(USER.code, {
+      v: 1, code: USER.code, name: USER.name || S.name || '', role: USER.role,
+      colored: c.colored, gold: c.gold, stars: S.stars, streak: E.streakNow(S, day),
+      lastDay: S.streak.last, mastered: S.mastered || 0, bossBest: S.bossBest || 0,
+      best: S.best.sprint || 0, updatedAt: Date.now(), state: S
+    }).then(function () {
+      if (cloudErr) { cloudErr = false; var n = document.getElementById('cloudnote'); if (n) n.remove(); }
+    }).catch(function (e) {
+      console.warn('cloud save', e);
+      cloudErr = true;
+    });
+  }
+  document.addEventListener('visibilitychange', function () {
+    if (document.visibilityState === 'hidden' && pushT) push();
+  });
 
   /* ---------- أرقام ونصوص ---------- */
   var AR = '٠١٢٣٤٥٦٧٨٩';
@@ -29,16 +62,14 @@
     var s = String(n);
     return S.digits === 'ar' ? s.replace(/\d/g, function (d) { return AR[d]; }) : s;
   }
-  // اتجاه المعادلة يتبع شكل الأرقام: ٦ × ٧ = ٤٢ من اليمين، و 6 × 7 = 42 من اليسار
   function eqDir() { return S.digits === 'ar' ? 'rtl' : 'ltr'; }
-  // نص فيه أرقام، وما بين [[ ]] معادلة تُعزل باتجاهها
   function t(s) {
     return s.replace(/\[\[(.+?)\]\]/g, function (_, x) {
       return '<span class="m" dir="' + eqDir() + '">' + x + '</span>';
     }).replace(/\d/g, function (d) { return S.digits === 'ar' ? AR[d] : d; });
   }
   function esc(s) {
-    return String(s).replace(/[&<>"']/g, function (c) {
+    return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
       return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
     });
   }
@@ -50,7 +81,15 @@
   }
   function tiles(n) { return cnt(n, 'بلاطة واحدة', 'بلاطتان', 'بلاطات', 'بلاطة'); }
   function days(n) { return cnt(n, 'يوم واحد', 'يومان', 'أيام', 'يومًا'); }
-  function factText(k) { var p = E.parse(k); return '[[' + p[0] + ' × ' + p[1] + ' = ' + (p[0] * p[1]) + ']]'; }
+  function eqHTMLs(a, b, p) { return '<span class="m" dir="' + eqDir() + '">' + fmt(a) + ' × ' + fmt(b) + (p == null ? '' : ' = ' + fmt(p)) + '</span>'; }
+  function firstName(n) { return String(n || '').trim().split(/\s+/)[0] || ''; }
+  function ago(day) {
+    if (!day) return 'لم يبدأ';
+    var d = E.today() - day;
+    if (d <= 0) return 'اليوم';
+    if (d === 1) return 'أمس';
+    return 'منذ ' + days(d);
+  }
 
   function hint(a, b) {
     if (a > b) { var x = a; a = b; b = x; }
@@ -85,7 +124,7 @@
     5: 'جدول 5: نصف العدد بعد ضربه في 10، وآحاد الناتج دائمًا 0 أو 5.',
     6: 'جدول 6: اضرب في 5 ثم أضف العدد مرة. ومع الأعداد الزوجية يكون الآحاد هو العدد نفسه: [[6 × 4 = 24]]، [[6 × 8 = 48]].',
     7: 'جدول 7 يبدو صعبًا، لكن بعد حفظ بقية الجداول لا يبقى منه جديدًا إلا [[7 × 7 = 49]] و [[7 × 8 = 56]].',
-    8: 'جدول 8: ضعف، ثم ضعف، ثم ضعف.',
+    8: 'جدول 8: ضعف، ثم ضعف، ثم ضعف. وبعد كل ما حفظته لا يبقى منه جديدًا إلا [[8 × 8 = 64]].',
     9: 'جدول 9: العشرات أقل من العدد بواحد، ومجموع رقمي الناتج 9.',
     10: 'جدول 10: ضع صفرًا على يمين العدد.'
   };
@@ -101,7 +140,7 @@
     o.connect(g); g.connect(ac.destination);
     o.start(at); o.stop(at + dur + 0.03);
   }
-  function sfx(name) {
+  function sfx(name, step) {
     if (!S.sound) return;
     try {
       var AC = window.AudioContext || window.webkitAudioContext;
@@ -112,6 +151,7 @@
       if (name === 'ok') { beep(660, n, 0.09); beep(880, n + 0.08, 0.14); }
       else if (name === 'bad') { beep(196, n, 0.26, 'triangle', 0.2); }
       else if (name === 'tap') { beep(520, n, 0.04, 'sine', 0.05); }
+      else if (name === 'step') { beep(392 * Math.pow(2, (step || 0) / 12 * 2), n, 0.12, 'triangle', 0.12); }
       else if (name === 'glaze') { beep(523, n, 0.1); beep(659, n + 0.09, 0.1); beep(784, n + 0.18, 0.1); beep(1047, n + 0.27, 0.3); }
       else if (name === 'win') { [523, 659, 784, 1047, 1319].forEach(function (f, i) { beep(f, n + i * 0.11, 0.22); }); }
     } catch (e) { /* بدون صوت */ }
@@ -127,7 +167,6 @@
     var o = n % 10;
     return o ? ONES[o] + ' و' + TENS[(n - o) / 10] : TENS[n / 10];
   }
-  // سماع الحقيقة يثبّتها. يعمل فقط إن كان في الجهاز صوت عربي
   function sayFact(a, b) {
     if (!S.sound || !('speechSynthesis' in window)) return;
     try {
@@ -149,19 +188,22 @@
   }
 
   function topbar() {
+    var who = USER && USER.role !== 'guest'
+      ? '<button class="avatar" data-act="account" aria-label="الحساب">' + esc((firstName(USER.name) || USER.code).charAt(0)) + '</button>'
+      : USER ? '<button class="chip" data-act="logout">الدخول</button>' : '';
     return '<header class="top">' +
       '<button class="brand" data-act="home"><span class="khatam" aria-hidden="true"></span>جدول رجب</button>' +
       '<div class="tools">' +
       '<button class="chip" data-act="digits" aria-label="تبديل شكل الأرقام">' + (S.digits === 'ar' ? '123' : '١٢٣') + '</button>' +
       '<button class="chip' + (S.sound ? ' on' : ' off') + '" data-act="sound" aria-pressed="' + S.sound + '">الصوت</button>' +
-      '</div></header>';
+      who + '</div></header>';
   }
 
   function tileBand(a, b) { return (Math.abs(a - 6) + Math.abs(b - 6)) % 4; }
   var LV_NAME = ['لم تبدأها بعد', 'تتعلمها الآن', 'تتعلمها الآن', 'ملوّنة: حفظتها', 'ملوّنة وفي طريقها للذهب', 'ذهبية: ثبتت في ذاكرتك'];
 
-  function tileHTML(a, b, day, still) {
-    var f = S.facts[E.key(a, b)], lv = f ? f.lv : 0;
+  function tileHTML(st, a, b, day, still) {
+    var f = st.facts[E.key(a, b)], lv = f ? f.lv : 0;
     var due = lv >= 3 && f.due <= day;
     var cls = 'tile c' + tileBand(a, b) + ' lv' + lv + (due ? ' due' : '');
     var label = fmt(a) + ' × ' + fmt(b) + '، ' + LV_NAME[lv] + (due ? '، تحتاج مراجعة' : '');
@@ -170,13 +212,14 @@
     return '<button class="' + cls + '" data-act="tile" data-a="' + a + '" data-b="' + b + '" aria-label="' + label + '">' + txt + '</button>';
   }
 
-  function boardHTML(still) {
+  function boardHTML(still, st) {
+    st = st || S;
     var day = E.today(), a, b;
     var h = '<div class="board" dir="' + eqDir() + '"><span class="hd">×</span>';
     for (b = 2; b <= 10; b++) h += '<span class="hd">' + fmt(b) + '</span>';
     for (a = 2; a <= 10; a++) {
       h += '<span class="hd">' + fmt(a) + '</span>';
-      for (b = 2; b <= 10; b++) h += tileHTML(a, b, day, still);
+      for (b = 2; b <= 10; b++) h += tileHTML(st, a, b, day, still);
     }
     return h + '</div>';
   }
@@ -203,26 +246,129 @@
     if (sheetEl) { sheetEl.remove(); sheetEl = null; }
   }
 
+  /* ---------- الدخول ---------- */
+  var ERRS = {
+    empty: 'أدخل الكود وكلمة المرور.',
+    bad: 'الكود أو كلمة المرور غير صحيحة.',
+    many: 'محاولات كثيرة، انتظر قليلًا ثم أعد المحاولة.',
+    net: 'تعذر الاتصال. تحقق من الإنترنت ثم أعد المحاولة.',
+    notLinked: 'هذا الحساب غير مرتبط بأي طالب في المنصة.',
+    perm: 'لا تملك صلاحية الوصول إلى بيانات هذا الحساب.',
+    slow: 'الاتصال بطيء، ما زلنا نحاول.',
+    load: 'تعذر تحميل صفحة الدخول. تأكد من اتصال الإنترنت.'
+  };
+
+  function boot() {
+    app.innerHTML = '<main class="boot"><span class="khatam big spin" aria-hidden="true"></span><p>جاري التحميل</p></main>';
+  }
+
+  function loginDemo() {
+    var h = '<div class="demo" aria-hidden="true">';
+    for (var i = 0; i < 25; i++) {
+      var a = 2 + (i % 5), b = 2 + Math.floor(i / 5);
+      h += '<span class="tile c' + tileBand(a, b) + ' lv' + (i % 7 === 3 ? 5 : i % 3 ? 3 : 0) + '" style="--d:' + (i * 35) + 'ms">' + (i % 3 ? fmt(a * b) : '') + '</span>';
+    }
+    return h + '</div>';
+  }
+
+  function login() {
+    app.innerHTML =
+      '<main class="login">' +
+      '<section class="login-hero">' +
+      '<h1><span class="khatam big" aria-hidden="true"></span>جدول رجب</h1>' +
+      '<p class="lead">' + t('لوّن 45 بلاطة وتصير سيّد جدول الضرب.') + '</p>' +
+      loginDemo() +
+      '</section>' +
+      '<form class="login-card" id="lf" novalidate>' +
+      '<h2>تسجيل الدخول</h2>' +
+      '<p class="note">ادخل بنفس الكود وكلمة المرور الخاصين بمنصة الأستاذ محمد رجب.</p>' +
+      '<label class="field">كود المستخدم<input id="lc" inputmode="numeric" autocomplete="username" dir="ltr"></label>' +
+      '<label class="field">كلمة المرور<span class="pw"><input id="lp" type="password" autocomplete="current-password" dir="ltr">' +
+      '<button type="button" class="link" id="eye">إظهار</button></span></label>' +
+      '<p class="err" id="lerr" role="alert"' + (loginErr ? '' : ' hidden') + '>' + (ERRS[loginErr] || '') + '</p>' +
+      '<button class="btn big" id="lb">الدخول</button>' +
+      '<p class="muted">يدخل الطالب بكوده، وولي الأمر بكود ولي الأمر.</p>' +
+      '<button type="button" class="link" data-act="guest">جرّب بدون حساب (يُحفظ على هذا الجهاز فقط)</button>' +
+      '</form>' +
+      '<footer class="foot"><p>إعداد المعلم محمد رجب</p></footer>' +
+      '</main>';
+    var lc = app.querySelector('#lc'), lp = app.querySelector('#lp'), lb = app.querySelector('#lb'), le = app.querySelector('#lerr');
+    function show(k) { loginErr = k; le.textContent = ERRS[k]; le.hidden = false; }
+    app.querySelector('#eye').onclick = function (e) {
+      var v = lp.type === 'password';
+      lp.type = v ? 'text' : 'password';
+      e.target.textContent = v ? 'إخفاء' : 'إظهار';
+    };
+    app.querySelector('#lf').onsubmit = function (e) {
+      e.preventDefault();
+      var c = lc.value.trim(), p = lp.value.trim();
+      if (!c || !p) return show('empty');
+      if (!window.RT || !RT.ok) return show('net');
+      lb.disabled = true; lb.textContent = 'جاري الدخول';
+      loginErr = ''; le.hidden = true;
+      RT.signIn(c, p).catch(function (err) {
+        show(err.code === 'auth/too-many-requests' ? 'many' : err.code === 'auth/network-request-failed' ? 'net' : 'bad');
+        lb.disabled = false; lb.textContent = 'الدخول';
+      });
+    };
+    lc.focus();
+  }
+
+  function startAs(u) {
+    USER = u;
+    KEY = u.role === 'guest' ? 'ragabtable.v1' : 'ragabtable.v1.' + u.code;
+    var prev = S;
+    S = readLocal(KEY) || E.newState();
+    if (!readLocal(KEY)) { S.digits = prev.digits; S.sound = prev.sound; }
+    if (u.role === 'student' && u.name) S.name = u.name;
+    if (u.role === 'guest' || !window.RT || !RT.ok) return go(home);
+    if (u.role === 'parent') return go(parent);
+    if (u.role === 'admin') return go(teacher);
+    boot();
+    var done = false;
+    var fallback = setTimeout(function () { if (!done) { done = true; cloudErr = true; go(home); } }, 7000);
+    RT.load(u.code).then(function (doc) {
+      if (done) return;
+      done = true; clearTimeout(fallback);
+      if (doc && doc.state) {
+        var digits = S.digits, sound = S.sound;
+        S = E.merge(S, doc.state);
+        S.digits = digits; S.sound = sound;
+        if (u.name) S.name = u.name;
+      }
+      writeLocal();
+      go(home);
+    }).catch(function (e) {
+      console.warn('cloud load', e);
+      if (done) return;
+      done = true; clearTimeout(fallback); cloudErr = true; go(home);
+    });
+  }
+
   /* ---------- الرئيسية ---------- */
   function home() {
     var day = E.today(), c = E.counts(S, day), streak = E.streakNow(S, day);
     var doneToday = S.streak.last === day;
     var all = c.colored === 45;
+    var rk = E.rank(S.stars);
+    var name = USER && USER.role !== 'guest' ? firstName(USER.name || S.name) : '';
 
     var lead;
-    if (c.seen === 0) lead = 'جدول الضرب كله 45 بلاطة فقط، لأن [[3 × 7]] هي نفسها [[7 × 3]]. لوّنها كلها وتكون قد حفظته.';
-    else if (all && c.gold === 45) lead = 'لوحتك كلها ذهبية. جدول الضرب صار ملكك.';
-    else if (all) lead = 'لوّنت اللوحة كلها. بقي أن تثبّتها حتى تصير ذهبية: ' + fmt(c.gold) + ' من 45 حتى الآن.';
-    else lead = 'لوّنت ' + fmt(c.colored) + ' من 45 بلاطة' + (c.gold ? '، منها ' + fmt(c.gold) + ' ذهبية.' : '.');
+    if (c.seen === 0) lead = (name ? 'أهلًا ' + esc(name) + '. ' : '') + 'جدول الضرب كله 45 بلاطة فقط، لأن [[3 × 7]] هي نفسها [[7 × 3]]. لوّنها كلها وتكون قد حفظته.';
+    else if (S.mastered && c.gold === 45) lead = 'لوحتك كلها ذهبية وأنت متقن لجدول الضرب. حافظ عليها بتحدٍّ كل يوم.';
+    else if (S.mastered) lead = 'اجتزت التحدي الأكبر. بقي أن تصير لوحتك كلها ذهبية: ' + fmt(c.gold) + ' من 45.';
+    else if (all) lead = 'لوّنت اللوحة كلها. التحدي الأكبر مفتوح لك الآن.';
+    else lead = (name ? esc(name) + '، ' : '') + 'لوّنت ' + fmt(c.colored) + ' من 45 بلاطة' + (c.gold ? '، منها ' + fmt(c.gold) + ' ذهبية.' : '.');
 
     var note;
     if (c.due) note = cnt(c.due, 'بلاطة واحدة تحتاج', 'بلاطتان تحتاجان', 'بلاطات تحتاج', 'بلاطة تحتاج') + ' مراجعة اليوم حتى لا يبهت لونها.';
-    else if (doneToday) note = 'أنهيت تمرين اليوم. يمكنك أن تلعب أكثر أو تعود غدًا.';
-    else if (c.seen === 0) note = 'خمس دقائق في اليوم تكفي.';
-    else note = 'خمس دقائق تكفي. كل يوم تتمرن فيه يقرّبك من الذهب.';
+    else if (doneToday) note = 'أنهيت مهمة اليوم. العب مغامرة أو عد غدًا.';
+    else note = 'عشرون سؤالًا يختارها الموقع لك: مراجعة، ثم ما تتعلمه، ثم الجديد.';
 
-    var best = S.best.sprint;
     app.innerHTML = topbar() +
+      (USER && USER.role === 'admin' ? '<div class="banner">أنت تتصفح كطالب. <button class="link" data-act="teacher">العودة إلى لوحة المعلم</button></div>' : '') +
+      (USER && USER.role === 'guest' ? '<div class="banner">تقدّمك محفوظ على هذا الجهاز فقط. <button class="link" data-act="logout">سجّل الدخول</button> ليتابعك المعلم.</div>' : '') +
+      (cloudErr ? '<div class="banner warn" id="cloudnote">تعذر الحفظ على السحابة الآن، وتقدّمك محفوظ على هذا الجهاز وسيُرسل لاحقًا.</div>' : '') +
       '<main class="home">' +
       '<section class="hero">' +
       '<p class="lead">' + t(lead) + '</p>' +
@@ -236,14 +382,22 @@
       '</ul>' +
       '</section>' +
       '<section class="panel">' +
-      (streak > 1 ? '<p class="streak"><span class="flame" aria-hidden="true"></span>' + t('تتمرن منذ ' + days(streak) + ' بلا انقطاع') + '</p>' : '') +
-      '<button class="btn big" data-act="smart">' + (c.seen ? 'ابدأ تمرين اليوم' : 'ابدأ أول تمرين') + '</button>' +
+      '<div class="rank">' +
+      '<div class="rank-top"><b>' + rk.name + '</b><span class="stars">' + fmt(S.stars) + ' نجمة</span></div>' +
+      '<div class="bar"><i style="width:' + rk.pct + '%"></i></div>' +
+      '<p class="muted">' + (rk.next ? t('بقي ' + rk.need + ' نجمة لتصير «' + rk.next.name + '»') : 'وصلت إلى أعلى رتبة') +
+      (streak > 1 ? '<span class="streak"><span class="flame" aria-hidden="true"></span>' + t(days(streak) + ' بلا انقطاع') + '</span>' : '') + '</p>' +
+      '</div>' +
+      '<button class="btn big" data-act="smart">' + (c.seen ? 'ابدأ مهمة اليوم' : 'ابدأ أول مهمة') + '</button>' +
       '<p class="note">' + t(note) + '</p>' +
-      '<nav class="modes" aria-label="ألعاب أخرى">' +
-      modeRow('tables', 'c1', 'تعلّم جدولًا', 'اختر جدولًا، اعرف حيلته، ثم اختبر نفسك فيه') +
-      modeRow('sprint', 'c2', 'سباق الدقيقة', 'أكبر عدد من الإجابات في 60 ثانية' + (best ? '. رقمك القياسي ' + best : '')) +
+      journeyHTML() +
+      gamesHTML() +
+      '<h3 class="sec">تحديات</h3>' +
+      '<nav class="modes" aria-label="تحديات">' +
+      bossRow(c) +
+      modeRow('sprint', 'c2', 'سباق الدقيقة', 'أكبر عدد من الإجابات في 60 ثانية' + (S.best.sprint ? '. رقمك القياسي ' + S.best.sprint : '')) +
       modeRow('missing', 'c3', 'العدد المخفي', '[[6 × ' + (S.digits === 'ar' ? '؟' : '?') + ' = 42]] تمهيد للقسمة') +
-      modeRow('duel', 'c0', 'تحدي اثنين', 'أنت وصديقك وجهًا لوجه على جهاز واحد') +
+      modeRow('duel', 'c1', 'تحدي اثنين', 'أنت وصديقك وجهًا لوجه على جهاز واحد') +
       '</nav>' +
       '<div class="row">' +
       '<button class="btn ghost" data-act="share">أرسل نتيجتي</button>' +
@@ -251,12 +405,73 @@
       '</div>' +
       '</section>' +
       '</main>' +
-      '<footer class="foot"><p>إعداد المعلم محمد رجب. مجاني وبدون تسجيل، وتقدّمك محفوظ على جهازك فقط.</p>' +
+      '<footer class="foot"><p>إعداد المعلم محمد رجب.' + (USER && USER.role !== 'guest' ? ' تقدّمك محفوظ في حسابك ويتابعه معلمك.' : '') + '</p>' +
       '<button class="link" data-act="reset-ask">مسح تقدّمي والبدء من جديد</button></footer>';
   }
-  function modeRow(act, color, title, desc) {
-    return '<button class="mode" data-act="' + act + '"><span class="tile ' + color + ' lv3" aria-hidden="true"></span>' +
+
+  function modeRow(act, color, title, desc, extra) {
+    return '<button class="mode' + (extra || '') + '" data-act="' + act + '"><span class="tile ' + color + (/lv\d/.test(color) ? '' : ' lv3') + '" aria-hidden="true"></span>' +
       '<span class="mode-txt"><b>' + title + '</b><small>' + t(desc) + '</small></span><span class="chev" aria-hidden="true"></span></button>';
+  }
+  function bossRow(c) {
+    if (S.mastered) return modeRow('boss', 'c0 lv5', 'التحدي الأكبر', 'اجتزته. أفضل نتيجة لك ' + S.bossBest + ' من 45. أعده متى شئت لتبقى متقنًا');
+    if (c.colored === 45) return modeRow('boss', 'c0 lv5', 'التحدي الأكبر', '45 سؤالًا، لكل سؤال 5 ثوانٍ. اجتزه لتأخذ شهادة الإتقان', ' glow');
+    return modeRow('boss', 'c3 lv0', 'التحدي الأكبر', 'يُفتح بعد تلوين البلاطات كلها: ' + c.colored + ' من 45', ' locked');
+  }
+
+  /* ---------- رحلة الجداول ---------- */
+  function journeyHTML() {
+    var st = E.stations(S), h = '<h3 class="sec">رحلة الجداول</h3><ol class="journey">';
+    var curI = -1;
+    st.forEach(function (x) { if (curI < 0 && x.open && !x.done) curI = x.i; });
+    st.forEach(function (x) {
+      var cls = x.done ? (x.gold === x.size ? 'gold' : 'done') : x.open ? (x.i === curI ? 'now' : 'open') : 'locked';
+      h += '<li><button class="stn ' + cls + (x.stamp ? ' stamped' : '') + '" data-act="station" data-i="' + x.i + '" aria-label="جدول ' + x.t + '">' +
+        '<span class="tile c' + (x.i % 4) + ' ' + (x.done ? (x.gold === x.size ? 'lv5' : 'lv3') : x.open ? 'lv2' : 'lv0') + '">' + fmt(x.t) + '</span>' +
+        '<small>' + (x.open ? t(x.colored + '/' + x.size) : 'مغلقة') + '</small></button></li>';
+    });
+    var c = E.counts(S, E.today());
+    h += '<li><button class="stn boss ' + (S.mastered ? 'gold' : c.colored === 45 ? 'now' : 'locked') + '" data-act="boss" aria-label="التحدي الأكبر">' +
+      '<span class="khatam" aria-hidden="true"></span><small>التحدي</small></button></li>';
+    return h + '</ol>';
+  }
+
+  function station(i) {
+    var x = E.stations(S)[i], day = E.today();
+    if (!x.open) {
+      var prev = E.STATIONS[i - 1];
+      openSheet('<h2>' + t('محطة جدول ' + x.t) + '</h2>' +
+        '<p class="note">' + t('تُفتح بعد أن تلوّن كل بلاطات محطة جدول ' + prev.t + '.') + '</p>' +
+        '<button class="btn" data-act="station" data-i="' + (i - 1) + '">' + t('اذهب إلى جدول ' + prev.t) + '</button>');
+      return false;
+    }
+    var known = x.all.length - x.size;
+    var rows = '';
+    for (var m = 2; m <= 10; m++) {
+      var k = E.key(x.t, m), own = x.keys.indexOf(k) >= 0;
+      rows += '<li class="' + (own ? '' : 'old') + '"><span class="eq-row" dir="' + eqDir() + '">' + fmt(x.t) + ' × ' + fmt(m) + ' = <b>' + fmt(x.t * m) + '</b></span>' +
+        tileHTML(S, x.t, m, day, true) + '</li>';
+    }
+    var intro = known
+      ? 'تعرف من قبل ' + cnt(known, 'حقيقة واحدة', 'حقيقتين', 'حقائق', 'حقيقة') + ' من هذا الجدول. الجديد فيه ' + cnt(x.size, 'حقيقة واحدة فقط', 'حقيقتان فقط', 'حقائق', 'حقيقة') + '.'
+      : 'أول محطة: 9 حقائق جديدة.';
+    var started = x.keys.some(function (k) { return S.facts[k] && S.facts[k].lv; });
+    app.innerHTML = topbar() +
+      '<main class="study">' +
+      '<h2>' + t('محطة جدول ' + x.t) + '</h2>' +
+      '<p class="note">' + t(intro) + '</p>' +
+      '<div class="bar big"><i style="width:' + Math.round(x.colored / x.size * 100) + '%"></i></div>' +
+      '<p class="muted">' + t('لوّنت ' + x.colored + ' من ' + x.size) + (x.stamp ? '، ومعك ختم الجدول' : '') + '</p>' +
+      '<p class="hint">' + t(TRICKS[x.t]) + '</p>' +
+      '<div class="col">' +
+      '<button class="btn big" data-act="stn-learn" data-i="' + i + '">' + (x.done ? 'راجع المحطة' : started ? 'أكمل المحطة' : 'ابدأ المحطة') + '</button>' +
+      '<button class="btn ghost" data-act="stn-game" data-i="' + i + '">العب مغامرة بهذا الجدول</button>' +
+      '<button class="btn ghost" data-act="table-go" data-n="' + x.t + '">' + t(x.stamp ? 'أعد اختبار ختم جدول ' + x.t : 'اختبار ختم جدول ' + x.t) + '</button>' +
+      '</div>' +
+      '<ul class="rows">' + rows + '</ul>' +
+      '<button class="btn ghost" data-act="home">العودة إلى لوحتي</button>' +
+      '</main>';
+    return true;
   }
 
   function tileSheet(a, b) {
@@ -278,12 +493,23 @@
     sayFact(a, b);
   }
 
-  /* ---------- شاشة التمرين (لكل الأوضاع التي فيها لوحة أرقام) ---------- */
+  /* ---------- التعليم التفاعلي: يبني الطالب الحقيقة صفًّا صفًّا ---------- */
+  function buildHTML(a, b) {
+    var rows = Math.min(a, b), cols = Math.max(a, b), h = '';
+    for (var r = 0; r < rows; r++) {
+      h += '<div class="brow" data-r="' + r + '"><span class="bdots" style="--cols:' + cols + '">';
+      for (var c = 0; c < cols; c++) h += '<i></i>';
+      h += '</span><b class="bsum">' + fmt((r + 1) * cols) + '</b></div>';
+    }
+    return { rows: rows, cols: cols, html: '<div class="build" data-act="grow" dir="' + eqDir() + '">' + h + '</div>' };
+  }
+
+  /* ---------- شاشة التمرين (كل الأوضاع التي فيها لوحة أرقام) ---------- */
   function drill(opts) {
     var ses = new E.Session(S, opts);
-    var sprint = opts.mode === 'sprint';
+    var sprint = opts.mode === 'sprint', boss = opts.mode === 'boss', fast = sprint || boss;
     var q = null, buf = '', locked = true, fixing = false, dead = false, t0 = 0;
-    var clock = null, endAt = 0, timers = [];
+    var clock = null, endAt = 0, timers = [], qTimer = 0, grow = null;
 
     var pad = '';
     ['1', '2', '3', '4', '5', '6', '7', '8', '9'].forEach(function (d) {
@@ -291,24 +517,24 @@
     });
     pad += '<button class="key alt" data-tap="back" aria-label="مسح">⌫</button>' +
       '<button class="key" data-tap="d" data-d="0">' + fmt(0) + '</button>' +
-      '<button class="key alt idk" data-tap="idk">لا أعرف</button>';
+      '<button class="key alt idk" data-tap="idk">' + (boss ? 'تخطَّ' : 'لا أعرف') + '</button>';
 
     app.innerHTML =
-      '<div class="drill">' +
+      '<div class="drill' + (boss ? ' bossmode' : '') + '">' +
       '<header class="dtop">' +
-      '<button class="x" data-act="home" aria-label="خروج إلى اللوحة">✕</button>' +
+      '<button class="x" data-act="quit" aria-label="خروج">✕</button>' +
       '<div class="prog" aria-hidden="true"><i id="prog"></i></div>' +
       '<span class="tally" id="tally"></span>' +
       '</header>' +
+      '<div class="combo" id="combo" aria-hidden="true"></div>' +
       '<div class="stage" id="stage"></div>' +
       '<div class="pad" dir="ltr">' + pad + '</div>' +
       '</div>';
 
-    var root = app.querySelector('.drill'), stage = app.querySelector('#stage'), prog = app.querySelector('#prog'), tally = app.querySelector('#tally');
+    var root = app.querySelector('.drill'), stage = app.querySelector('#stage'), prog = app.querySelector('#prog'),
+      tally = app.querySelector('#tally'), combo = app.querySelector('#combo'), run = 0;
 
-    function later(fn, ms) {
-      timers.push(setTimeout(function () { if (!dead) fn(); }, ms));
-    }
+    function later(fn, ms) { timers.push(setTimeout(function () { if (!dead) fn(); }, ms)); }
 
     function eqHTML() {
       var vals = [q.a, q.b, q.a * q.b], parts = vals.map(function (v, i) {
@@ -318,14 +544,18 @@
     }
 
     function paintTop() {
-      if (sprint) {
-        tally.textContent = fmt(ses.correct);
-      } else {
-        prog.style.width = Math.min(100, Math.round((ses.asked - 1) / ses.len * 100)) + '%';
-        var owed = ses.debts.filter(function (d) { return !d.soft; }).length;
-        tally.textContent = owed ? 'عليك ' + fmt(owed) : '';
-        tally.title = owed ? 'حقائق أخطأت فيها وسترجع لك حتى تتقنها' : '';
-      }
+      if (sprint) { tally.textContent = fmt(ses.correct); return; }
+      prog.style.width = Math.min(100, Math.round(ses.total / ses.len * 100)) + '%';
+      if (boss) { tally.textContent = fmt(ses.correct) + '/' + fmt(ses.len); return; }
+      var owed = ses.debts.filter(function (d) { return !d.soft; }).length;
+      tally.textContent = owed ? 'عليك ' + fmt(owed) : '';
+      tally.title = owed ? 'حقائق أخطأت فيها وسترجع لك حتى تتقنها' : '';
+    }
+    function paintCombo() {
+      if (run >= 3) {
+        combo.textContent = fmt(run) + ' متتالية';
+        combo.className = 'combo on' + (run >= 10 ? ' fire' : '');
+      } else combo.className = 'combo';
     }
 
     function paintSlot() {
@@ -336,6 +566,7 @@
     }
 
     function ask() {
+      clearTimeout(qTimer);
       q = ses.next();
       if (!q) return finish();
       buf = ''; fixing = false; locked = true;
@@ -346,31 +577,56 @@
 
     function teach() {
       root.classList.add('teachmode');
+      var bd = buildHTML(q.a, q.b);
+      grow = { n: 0, rows: bd.rows, cols: bd.cols };
       stage.className = 'stage teaching';
       stage.innerHTML =
         '<div class="card">' +
-        '<h2>بلاطة جديدة</h2>' +
-        '<p class="eq-full" dir="' + eqDir() + '">' + fmt(q.a) + ' × ' + fmt(q.b) + ' = ' + fmt(q.a * q.b) + '</p>' +
-        dotsHTML(q.a, q.b) +
-        '<p class="hint">' + hint(q.a, q.b) + '</p>' +
-        '<button class="btn" data-act="teach-ok">فهمت، اسألني</button>' +
+        '<h2>بلاطة جديدة: ابنِها بنفسك</h2>' +
+        '<p class="eq-full" id="teq" dir="' + eqDir() + '">' + fmt(q.a) + ' × ' + fmt(q.b) + ' = <span class="slot empty">' + (S.digits === 'ar' ? '؟' : '?') + '</span></p>' +
+        bd.html +
+        '<p class="note" id="tnote">' + t('اضغط لتضيف صفًّا فيه ' + bd.cols) + '</p>' +
+        '<button class="btn" data-act="grow" id="tgo">' + t('أضف ' + bd.cols) + '</button>' +
         '</div>';
-      sayFact(q.a, q.b);
-      var b = stage.querySelector('button');
+      var b = stage.querySelector('#tgo');
       if (b) b.focus();
+    }
+
+    function growStep() {
+      if (!grow || dead) return;
+      if (grow.n >= grow.rows) { show(); return; }
+      var row = stage.querySelector('.brow[data-r="' + grow.n + '"]');
+      if (row) row.classList.add('on');
+      grow.n++;
+      sfx('step', grow.n);
+      var note = stage.querySelector('#tnote'), btn = stage.querySelector('#tgo');
+      if (grow.n < grow.rows) {
+        note.innerHTML = t(cnt(grow.n, 'صف واحد', 'صفّان', 'صفوف', 'صفًّا') + ' = ' + grow.n * grow.cols);
+        return;
+      }
+      var p = q.a * q.b;
+      stage.querySelector('#teq').innerHTML = fmt(q.a) + ' × ' + fmt(q.b) + ' = <span class="slot ok">' + fmt(p) + '</span>';
+      note.innerHTML = hint(q.a, q.b);
+      note.className = 'hint';
+      btn.textContent = 'فهمت، اسألني';
+      sfx('glaze');
+      sayFact(q.a, q.b);
     }
 
     function show() {
       root.classList.remove('teachmode');
+      grow = null;
       stage.className = 'stage';
+      var dur = boss ? opts.limit : E.FAST_MS;
       stage.innerHTML =
-        (sprint ? '' : '<div class="fuse" aria-hidden="true"><i style="animation-duration:' + E.FAST_MS + 'ms"></i></div>') +
+        (sprint ? '' : '<div class="fuse' + (boss ? ' hot' : '') + '" aria-hidden="true"><i style="animation-duration:' + dur + 'ms"></i></div>') +
         eqHTML() +
         '<p class="msg" id="msg" aria-live="polite">' + (q.debt ? 'هذه رجعت لك. ركّز.' : '') + '</p>';
       paintSlot();
       locked = false;
       t0 = performance.now();
       if (sprint && !clock) startClock();
+      if (boss) qTimer = setTimeout(function () { if (!dead && !locked) submit(null, true); }, opts.limit);
     }
 
     function startClock() {
@@ -393,12 +649,14 @@
       }
     }
 
-    function submit(v) {
+    function submit(v, timedOut) {
       locked = true;
+      clearTimeout(qTimer);
       var r = ses.answer(q, v, performance.now() - t0);
       save();
       stage.classList.add('answered');
-      if (r.correct) right(r); else wrong();
+      if (r.correct) { run++; right(r); } else { run = 0; wrong(timedOut); }
+      paintCombo();
     }
 
     function right(r) {
@@ -407,20 +665,23 @@
       var p = E.parse(q.k), big = r.g.colored || r.g.gold;
       if (r.g.gold) msg.innerHTML = t('بلاطة [[' + p[0] + ' × ' + p[1] + ']] صارت ذهبية');
       else if (r.g.colored) msg.innerHTML = t('لوّنت بلاطة [[' + p[0] + ' × ' + p[1] + ']]');
-      else msg.textContent = r.fast ? 'سريع وصحيح' : 'صحيح، والمرة القادمة أسرع';
+      else if (boss) msg.textContent = '';
+      else msg.textContent = r.fast ? (run >= 5 ? 'لا أحد يوقفك' : 'سريع وصحيح') : 'صحيح، والمرة القادمة أسرع';
       if (big) stage.classList.add('glazed');
       sfx(big ? 'glaze' : 'ok');
       paintTop();
-      later(ask, big ? 1150 : (sprint ? 320 : 520));
+      later(ask, big ? 1150 : (fast ? 320 : 520));
     }
 
-    function wrong() {
+    function wrong(timedOut) {
       sfx('bad');
       stage.classList.add('missed');
       var full = fmt(q.a) + ' × ' + fmt(q.b) + ' = ' + fmt(q.a * q.b);
-      if (sprint) {
+      if (fast) {
         var slot = app.querySelector('#slot');
         slot.textContent = fmt(q.answer); slot.classList.remove('empty'); slot.classList.add('bad');
+        if (timedOut) app.querySelector('#msg').textContent = 'انتهى الوقت';
+        paintTop();
         return later(ask, 1100);
       }
       // التصحيح بالنقل: يرى الحقيقة كاملة ثم يكتبها بيده قبل أن يكمل
@@ -454,6 +715,7 @@
 
     function finish() {
       if (dead) return;
+      dead = true;
       var sum = ses.summary(), extra = {};
       if (sum.total >= 10 || (opts.mode === 'smart' && sum.total)) E.markDay(S, E.today());
       if (sprint) {
@@ -464,27 +726,37 @@
         extra.stamp = !S.stamps[opts.table];
         S.stamps[opts.table] = 1;
       }
+      if (boss) {
+        extra.pass = sum.correct >= opts.pass;
+        extra.first = extra.pass && !S.mastered;
+        S.bossBest = Math.max(S.bossBest || 0, sum.correct);
+        if (extra.pass && !S.mastered) S.mastered = Date.now();
+        extra.missed = Object.keys(ses.miss);
+      }
       save();
+      push();
       go(function () { return result(opts, sum, extra); });
-    }
-
-    function onTap(el) {
-      var k = el.dataset.tap;
-      if (k === 'd') press('d', el.dataset.d);
-      else if (k === 'back' || k === 'idk') press(k);
     }
 
     ask();
 
     return {
-      tap: onTap,
+      tap: function (el) {
+        var k = el.dataset.tap;
+        if (k === 'd') press('d', el.dataset.d);
+        else if (k === 'back' || k === 'idk') press(k);
+      },
       act: function (a) {
-        if (a === 'teach-ok' && q && q.teach && locked) { show(); return true; }
+        if (a === 'grow' && grow) { growStep(); return true; }
+        if (a === 'quit') {
+          if (ses.total >= 3 && !boss) { finish(); return true; }
+          go(home); return true;
+        }
         return false;
       },
       key: function (e) {
-        var d = e.key;
-        var i = AR.indexOf(d);
+        if (grow && (e.key === 'Enter' || e.key === ' ')) { growStep(); return true; }
+        var d = e.key, i = AR.indexOf(d);
         if (i >= 0) d = String(i);
         if (/^[0-9]$/.test(d)) { press('d', d); return true; }
         if (e.key === 'Backspace') { press('back'); return true; }
@@ -493,6 +765,7 @@
       destroy: function () {
         dead = true;
         timers.forEach(clearTimeout);
+        clearTimeout(qTimer);
         if (clock) clearInterval(clock);
       }
     };
@@ -503,90 +776,188 @@
     var day = E.today();
     return '<div class="minis">' + keys.map(function (k) {
       var p = E.parse(k);
-      return '<span class="mini">' + tileHTML(p[0], p[1], day, true) + '<small dir="' + eqDir() + '">' + fmt(p[0]) + ' × ' + fmt(p[1]) + '</small></span>';
+      return '<span class="mini">' + tileHTML(S, p[0], p[1], day, true) + '<small dir="' + eqDir() + '">' + fmt(p[0]) + ' × ' + fmt(p[1]) + '</small></span>';
     }).join('') + '</div>';
   }
 
   function result(opts, sum, extra) {
-    var head, body = '', mode = opts.mode;
+    var head, body = '', mode = opts.mode, win = false;
     var c = E.counts(S, E.today());
 
-    if (mode === 'sprint') {
+    if (mode === 'boss') {
+      win = extra.pass;
+      head = extra.pass ? (extra.first ? 'أنت متقن لجدول الضرب' : 'ما زلت متقنًا') : 'اقتربت';
+      body += '<p class="big-score">' + t(sum.correct + ' / 45') + '</p>';
+      body += '<p class="note">' + t(extra.pass
+        ? (extra.first ? 'اجتزت التحدي الأكبر. شهادة الإتقان صارت لك.' : 'اجتزت التحدي مرة أخرى.')
+        : 'تحتاج ' + opts.pass + ' إجابة صحيحة في الوقت. تدرّب على ما فاتك ثم أعد التحدي.') + '</p>';
+      if (extra.missed.length) body += '<h3 class="sec">ما فاتك</h3>' + miniTiles(extra.missed);
+    } else if (mode === 'sprint') {
       head = 'أجبت ' + cnt(sum.correct, 'إجابة واحدة صحيحة', 'إجابتين صحيحتين', 'إجابات صحيحة', 'إجابة صحيحة') + ' في دقيقة';
       if (!sum.correct) head = 'انتهت الدقيقة';
+      win = extra.record;
       body += '<p class="note">' + t(extra.record ? 'رقم قياسي جديد لك.' : 'رقمك القياسي ' + S.best.sprint + '. حاول أن تكسره.') + '</p>';
     } else if (mode === 'table') {
+      win = sum.flawless;
       head = sum.flawless ? 'جدول ' + opts.table + ' بلا أي خطأ' : 'أنهيت جدول ' + opts.table;
       body += '<p class="note">' + t(sum.flawless
         ? (extra.stamp ? 'حصلت على ختم جدول ' + opts.table + '.' : 'ختم جدول ' + opts.table + ' عندك من قبل، وما زلت تتقنه.')
         : 'أعده بلا أي خطأ لتحصل على ختمه.') + '</p>';
     } else {
+      win = sum.colored.length > 0 || sum.gold.length > 0;
       head = sum.colored.length ? 'لوّنت ' + tiles(sum.colored.length) + ' جديدة'
         : sum.gold.length ? 'صارت ' + tiles(sum.gold.length) + ' ذهبية'
         : 'تمرين كامل. أحسنت';
     }
 
-    if (sum.colored.length) body += miniTiles(sum.colored);
-    if (mode !== 'sprint' && sum.gold.length && sum.colored.length) {
+    if (sum.colored.length && mode !== 'boss') body += miniTiles(sum.colored);
+    if (mode !== 'sprint' && mode !== 'boss' && sum.gold.length && sum.colored.length) {
       body += '<p class="note">' + t('وصارت ' + tiles(sum.gold.length) + ' ذهبية.') + '</p>';
     }
-    if (sum.total) {
+    if (sum.total && mode !== 'boss') {
       body += '<p class="line">' + t(sum.correct + ' صحيحة من ' + sum.total + '، منها ' + sum.fast + ' سريعة.') + '</p>';
     }
-    if (sum.hardest) {
+    if (sum.hardest && mode !== 'boss') {
       var p = E.parse(sum.hardest);
-      body += '<div class="hard"><h3>أكثر واحدة تعبتك اليوم</h3>' +
+      body += '<div class="hard"><h3>أكثر واحدة تعبتك</h3>' +
         '<p class="eq-full" dir="' + eqDir() + '">' + fmt(p[0]) + ' × ' + fmt(p[1]) + ' = ' + fmt(p[0] * p[1]) + '</p>' +
         '<p class="hint">' + hint(p[0], p[1]) + '</p></div>';
     }
-    if (mode !== 'sprint' && c.colored === 45 && sum.colored.length) {
-      body += '<p class="note strong">اكتملت اللوحة. شهادتك جاهزة.</p>';
+    var st = E.stations(S), opened = null;
+    if (opts.station != null) {
+      var nx = st[opts.station + 1];
+      if (st[opts.station].done && nx && nx.colored === 0) opened = nx;
+    }
+    if (opened) body += '<p class="note strong">' + t('فُتحت محطة جدول ' + opened.t + '. الجديد فيها ' + cnt(opened.size, 'حقيقة واحدة', 'حقيقتان', 'حقائق', 'حقيقة') + ' فقط.') + '</p>';
+    if (mode !== 'sprint' && mode !== 'boss' && c.colored === 45 && sum.colored.length) {
+      body += '<p class="note strong">اكتملت اللوحة. التحدي الأكبر مفتوح لك الآن.</p>';
     }
 
-    var again = { smart: 'تمرين آخر', sprint: 'سباق آخر', missing: 'مرة أخرى', table: 'أعد الجدول' }[mode];
+    var again = { smart: 'مهمة أخرى', sprint: 'سباق آخر', missing: 'مرة أخرى', table: 'أعد الاختبار', boss: 'أعد التحدي' }[mode];
+    var btns = '';
+    if (mode === 'boss' && extra.pass) btns += '<button class="btn big" data-act="cert">شهادة الإتقان</button>';
+    if (mode === 'boss' && !extra.pass && extra.missed.length) btns += '<button class="btn big" data-act="practice-missed">تدرّب على ما فاتك</button>';
+    if (opened) btns += '<button class="btn big" data-act="station" data-i="' + opened.i + '">' + t('اذهب إلى جدول ' + opened.t) + '</button>';
+    btns += '<button class="btn' + (btns ? ' ghost' : ' big') + '" data-act="home">العودة إلى لوحتي</button>' +
+      '<button class="btn ghost" data-act="again">' + again + '</button>';
     app.innerHTML = topbar() +
-      '<main class="result">' +
+      '<main class="result' + (win ? ' win' : '') + '">' +
+      (win ? '<canvas class="confetti" id="conf" aria-hidden="true"></canvas>' : '') +
       '<h2>' + t(head) + '</h2>' + body +
-      '<div class="col">' +
-      '<button class="btn big" data-act="home">العودة إلى لوحتي</button>' +
-      '<button class="btn ghost" data-act="again">' + again + '</button>' +
-      '</div></main>';
-    sfx(sum.colored.length || sum.gold.length || extra.record || extra.stamp ? 'win' : 'ok');
-    return { again: function () { start(opts); } };
+      '<div class="col">' + btns + '</div></main>';
+    sfx(win ? 'win' : 'ok');
+    if (win) confetti(app.querySelector('#conf'));
+    return {
+      again: function () { start(opts); },
+      missed: extra.missed
+    };
+  }
+
+  function confetti(cv) {
+    if (!cv || matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    var dpr = Math.min(2, window.devicePixelRatio || 1);
+    cv.width = window.innerWidth * dpr; cv.height = window.innerHeight * dpr;
+    var x = cv.getContext('2d'), cols = ['#2350d8', '#0b8a7d', '#d4365c', '#f5b61f', '#1b2b52'], P = [];
+    for (var i = 0; i < 120; i++) P.push({ x: Math.random() * cv.width, y: -Math.random() * cv.height * 0.5, vx: (Math.random() - 0.5) * 3 * dpr, vy: (2 + Math.random() * 3) * dpr, r: Math.random() * 6.3, vr: (Math.random() - 0.5) * 0.3, s: (6 + Math.random() * 6) * dpr, c: cols[i % cols.length] });
+    var t0 = performance.now();
+    (function step(now) {
+      if (!document.body.contains(cv)) return;
+      x.clearRect(0, 0, cv.width, cv.height);
+      P.forEach(function (p) {
+        p.x += p.vx; p.y += p.vy; p.vy += 0.04 * dpr; p.r += p.vr;
+        x.save(); x.translate(p.x, p.y); x.rotate(p.r); x.fillStyle = p.c;
+        x.fillRect(-p.s / 2, -p.s / 2, p.s, p.s); x.restore();
+      });
+      if (now - t0 < 3800) requestAnimationFrame(step); else x.clearRect(0, 0, cv.width, cv.height);
+    })(t0);
   }
 
   function start(opts) {
     go(function () { return drill(opts); });
   }
 
-  /* ---------- تعلّم جدولًا ---------- */
-  function tables() {
-    var h = topbar() + '<main class="tables"><h2>اختر جدولًا</h2>' +
-      '<p class="note">' + t('ابدأ بالأسهل: 2 ثم 10 ثم 5.') + '</p><div class="tgrid">';
-    E.ORDER.forEach(function (n) {
-      var done = E.tableKeys(n).filter(function (k) { return S.facts[k] && S.facts[k].lv >= 3; }).length;
-      h += '<button class="tbtn' + (S.stamps[n] ? ' stamped' : '') + '" data-act="study" data-n="' + n + '">' +
-        '<b>' + fmt(n) + '</b><small>' + t(done + ' من 9') + '</small>' +
-        (S.stamps[n] ? '<span class="stamp">مختوم</span>' : '') + '</button>';
-    });
-    app.innerHTML = h + '</div><button class="btn ghost" data-act="home">العودة إلى لوحتي</button></main>';
+  /* ---------- ألعاب المغامرة (من موهبة تيست) ---------- */
+  function gameCards(act) {
+    return RagabGames.list().map(function (g) {
+      return '<button class="game" data-act="' + act + '" data-g="' + g.id + '" style="--c1:' + g.c1 + ';--c2:' + g.c2 + '">' +
+        '<span class="art">' + g.art + '</span><b>' + g.name + '</b><small>' + g.tag + '</small></button>';
+    }).join('');
+  }
+  function gamesHTML() {
+    if (!window.RagabGames) return '';
+    return '<h3 class="sec">ألعاب المغامرة</h3><p class="muted sub">كل إجابة صحيحة وسريعة في اللعبة تقرّب بلاطاتك من اللون.</p>' +
+      '<div class="games">' + gameCards('game') + '</div>';
   }
 
-  function study(n) {
-    var day = E.today(), rows = '';
-    for (var m = 2; m <= 10; m++) {
-      rows += '<li><span class="eq-row" dir="' + eqDir() + '">' + fmt(n) + ' × ' + fmt(m) + ' = <b>' + fmt(n * m) + '</b></span>' +
-        tileHTML(n, m, day, true) + '</li>';
+  function playPool() {
+    var keys = [];
+    E.stations(S).forEach(function (x) { if (x.open) keys = keys.concat(x.keys); });
+    return keys.length ? keys : E.STATIONS[0].keys.slice();
+  }
+
+  function gameQ(k) {
+    var p = E.parse(k), a = p[0], b = p[1], f = S.facts[k], lv = f ? f.lv : 0;
+    if (Math.random() < 0.5) { a = p[1]; b = p[0]; }
+    var hide = lv >= 3 && Math.random() < 0.3 ? (Math.random() < 0.5 ? 0 : 1) : 2;
+    var vals = [a, b, a * b], ans = vals[hide], opts;
+    if (hide === 2) {
+      opts = E.options(a, b);
+      var extra = [a * b + a, a * b - b, a * b + 1, a * b - 1, (a + 1) * (b + 1)].filter(function (v) { return v > 0 && opts.indexOf(v) < 0; });
+      opts.push(extra[0]);
+    } else {
+      var pool = [ans + 1, ans - 1, ans + 2, ans - 2, ans + 3].filter(function (v) { return v >= 1 && v <= 12; });
+      opts = [ans].concat(E.shuffle(pool).slice(0, 3));
     }
-    app.innerHTML = topbar() +
-      '<main class="study">' +
-      '<h2>' + t('جدول ' + n) + '</h2>' +
-      '<p class="hint">' + t(TRICKS[n]) + '</p>' +
-      '<ul class="rows">' + rows + '</ul>' +
-      '<div class="col">' +
-      '<button class="btn big" data-act="table-go" data-n="' + n + '">' + t('اختبرني في جدول ' + n) + '</button>' +
-      '<button class="btn ghost" data-act="tables">جدول آخر</button>' +
-      '</div></main>';
+    opts = E.shuffle(opts);
+    var parts = vals.map(function (v, i) { return i === hide ? '؟' : String(v); });
+    return {
+      k: k,
+      q: '<span class="mq' + (S.digits === 'en' ? ' ltr' : '') + '">' + parts[0] + ' × ' + parts[1] + ' = ' + parts[2] + '</span>',
+      o: opts.map(String), a: opts.indexOf(ans), f: '', c: 4,
+      s: [hint(a, b)]
+    };
+  }
+
+  function openGame(gid, keys, title) {
+    if (!window.RagabGames) return;
+    keys = keys || playPool();
+    var colored = [], day = E.today();
+    RagabGames.digits = S.digits;
+    RagabGames.open({
+      game: gid,
+      who: USER ? USER.code : 'x',
+      title: title || 'جدول الضرب',
+      make: function (n) {
+        var pick = E.weakest(S, keys, Math.ceil(n / 2));
+        while (pick.length < n) pick.push(keys[Math.floor(Math.random() * keys.length)]);
+        pick = E.shuffle(pick);
+        for (var i = 1; i < pick.length; i++) {
+          if (pick[i] === pick[i - 1] && keys.length > 1) { var j = (i + 1) % pick.length, tmp = pick[i]; pick[i] = pick[j]; pick[j] = tmp; }
+        }
+        return pick.map(gameQ);
+      },
+      onAnswer: function (q, ok, secs) {
+        // الحركة في اللعبة تأخذ وقتًا، فتُحسب الإجابة سريعة إن جاءت في نحو ٩ ثوانٍ
+        var g = E.grade(S, q.k, ok, secs * 450, day);
+        if (g.colored && colored.indexOf(q.k) < 0) colored.push(q.k);
+        save();
+      },
+      endNote: function () {
+        return colored.length ? 'لوّنت في هذه الجولة ' + tiles(colored.length) : 'كل إجابة صحيحة وسريعة تقرّب بلاطاتك من اللون';
+      },
+      onEnd: function (r) {
+        S.games = (S.games || 0) + 1;
+        if (r.total >= 6) E.markDay(S, E.today());
+        save(); push();
+      },
+      onClose: function () { go(home); }
+    });
+  }
+
+  var PICK = { keys: null, title: '' };
+  function gamePicker(keys, title) {
+    PICK = { keys: keys, title: title };
+    openSheet('<h2>' + t('مغامرة في ' + title) + '</h2><p class="note">اختر لعبتك</p><div class="games in-sheet">' + gameCards('g-pick') + '</div>');
   }
 
   /* ---------- تحدي اثنين ---------- */
@@ -656,7 +1027,6 @@
           later(ask, 750);
         }
       } else {
-        // الخطأ يجمّد صاحبه لحظة، حتى لا ينفع الضغط العشوائي
         lock[p] = true;
         el.classList.add('bad');
         box.classList.add('frozen');
@@ -691,19 +1061,19 @@
 
   /* ---------- الشهادة والمشاركة ---------- */
   function cert() {
-    var c = E.counts(S, E.today()), d = new Date();
-    var full = c.colored === 45;
+    var c = E.counts(S, E.today()), d = new Date(S.mastered || Date.now());
+    var full = !!S.mastered, guest = !USER || USER.role === 'guest';
     var text = full
-      ? (c.gold === 45 ? 'أتقن جدول الضرب كاملًا وثبّته حتى صارت لوحته كلها ذهبية.' : 'حفظ جدول الضرب كاملًا ولوّن 45 بلاطة من 45.')
-      : 'لوّن ' + c.colored + ' من 45 بلاطة في طريقه إلى حفظ جدول الضرب.';
+      ? (c.gold === 45 ? 'أتقن جدول الضرب كاملًا، واجتاز التحدي الأكبر، وصارت لوحته كلها ذهبية.' : 'أتقن جدول الضرب كاملًا واجتاز التحدي الأكبر بـ ' + S.bossBest + ' من 45.')
+      : 'لوّن ' + c.colored + ' من 45 بلاطة في طريقه إلى إتقان جدول الضرب.';
     app.innerHTML = topbar() +
       '<main class="cert-wrap">' +
-      '<label class="field no-print">اكتب اسمك ليظهر في الشهادة' +
-      '<input id="name" type="text" maxlength="40" autocomplete="off" value="' + esc(S.name) + '" placeholder="الاسم"></label>' +
-      '<article class="cert">' +
+      (guest ? '<label class="field no-print">اكتب اسمك ليظهر في الشهادة' +
+        '<input id="name" type="text" maxlength="40" autocomplete="off" value="' + esc(S.name) + '" placeholder="الاسم"></label>' : '') +
+      '<article class="cert' + (full ? ' full' : '') + '">' +
       '<span class="khatam big" aria-hidden="true"></span>' +
       '<h2>' + (full ? 'شهادة إتقان جدول الضرب' : 'شهادة تقدّم في جدول الضرب') + '</h2>' +
-      '<p>تشهد لوحة «جدول رجب» أن</p>' +
+      '<p>تشهد «جدول رجب» أن</p>' +
       '<p class="who" id="who">' + (esc(S.name) || '........') + '</p>' +
       '<p>' + t(text) + '</p>' +
       boardHTML(true) +
@@ -716,7 +1086,7 @@
       '<button class="btn ghost" data-act="home">العودة إلى لوحتي</button>' +
       '</div></main>';
     var input = app.querySelector('#name');
-    input.addEventListener('input', function () {
+    if (input) input.addEventListener('input', function () {
       S.name = input.value.trim();
       app.querySelector('#who').textContent = S.name || '........';
       save();
@@ -727,10 +1097,11 @@
     var day = E.today(), c = E.counts(S, day), streak = E.streakNow(S, day);
     var url = location.href.split('#')[0].split('?')[0];
     var text = (S.name ? S.name + ': ' : '') +
-      'لوّنت ' + c.colored + ' من 45 بلاطة في «جدول رجب» لحفظ جدول الضرب' +
+      (S.mastered ? 'أتقنت جدول الضرب واجتزت التحدي الأكبر في «جدول رجب»! ' : '') +
+      'لوّنت ' + c.colored + ' من 45 بلاطة' +
       (c.gold ? '، منها ' + c.gold + ' ذهبية' : '') +
       (streak > 1 ? '، وأتمرن منذ ' + streak + ' أيام متتالية' : '') +
-      (S.best.sprint ? '. رقمي في سباق الدقيقة ' + S.best.sprint : '') + '.';
+      '. رتبتي: ' + E.rank(S.stars).name + '.';
     if (navigator.share) {
       navigator.share({ title: 'جدول رجب', text: text, url: url }).catch(function () { /* أُلغيت */ });
     } else {
@@ -738,20 +1109,153 @@
     }
   }
 
+  /* ---------- لوحة المعلم وولي الأمر ---------- */
+  function summaryOf(doc) {
+    var st = doc && doc.state ? E.merge(E.newState(), doc.state) : E.newState();
+    var c = E.counts(st, E.today());
+    var weak = E.FACTS.filter(function (k) { return st.facts[k] && st.facts[k].bad; })
+      .sort(function (a, b) { return st.facts[b].bad - st.facts[a].bad; }).slice(0, 6);
+    return { st: st, c: c, weak: weak, last: st.streak.last, streak: E.streakNow(st, E.today()) };
+  }
+  function kpi(v, l) { return '<div class="kpi"><b>' + t(v) + '</b><small>' + l + '</small></div>'; }
+
+  function studentDetail(name, code, doc, back) {
+    var s = summaryOf(doc);
+    var weak = s.weak.length ? '<div class="minis">' + s.weak.map(function (k) {
+      var p = E.parse(k), f = s.st.facts[k];
+      return '<span class="mini">' + tileHTML(s.st, p[0], p[1], E.today(), true) + '<small>' + eqHTMLs(p[0], p[1]) + '</small><small class="bad">' + t('أخطأ ' + f.bad) + '</small></span>';
+    }).join('') + '</div>' : '<p class="muted">لا أخطاء مسجلة بعد.</p>';
+    app.innerHTML = topbar() +
+      '<main class="detail">' +
+      '<h2>' + esc(name || code) + '</h2>' +
+      '<p class="muted">' + t('الكود ' + code + '، آخر تمرين: ' + ago(s.last)) + '</p>' +
+      '<div class="kpis">' +
+      kpi(s.c.colored + '/45', 'ملوّنة') + kpi(String(s.c.gold), 'ذهبية') +
+      kpi(String(s.streak), 'أيام متتالية') + kpi(s.st.mastered ? 'متقن' : (s.st.bossBest ? s.st.bossBest + '/45' : 'لم يدخله'), 'التحدي الأكبر') +
+      '</div>' +
+      boardHTML(true, s.st) +
+      '<h3 class="sec">أكثر ما يخطئ فيه</h3>' + weak +
+      '<button class="btn ghost" data-act="' + back + '">رجوع</button>' +
+      '</main>';
+  }
+
+  var TEACH = { rows: null, q: '', err: '' };
+  function teacher() {
+    if (!TEACH.rows) {
+      app.innerHTML = topbar() + '<main class="dash"><h2>لوحة المعلم</h2><p class="note">جاري تحميل الطلاب</p></main>';
+      Promise.all([RT.all(), RT.students().catch(function () { return []; })]).then(function (r) {
+        var names = {};
+        r[1].forEach(function (s) { names[s.code] = s.name; });
+        TEACH.rows = r[0].filter(function (d) { return d.role !== 'admin'; }).map(function (d) {
+          return { code: d.code, name: d.name || names[d.code] || '', doc: d, s: summaryOf(d) };
+        }).sort(function (a, b) { return (b.s.last || 0) - (a.s.last || 0) || b.s.c.colored - a.s.c.colored; });
+        TEACH.err = '';
+        if (cur && cur.teacher) go(teacher);
+      }).catch(function (e) {
+        console.warn(e);
+        TEACH.rows = [];
+        TEACH.err = e && e.code === 'permission-denied'
+          ? 'لا توجد صلاحية لقراءة تقدّم الطلاب. أضف قاعدة القراءة للمجموعة tableProgress في Firestore.'
+          : 'تعذر تحميل البيانات. تحقق من الإنترنت.';
+        if (cur && cur.teacher) go(teacher);
+      });
+      return { teacher: true };
+    }
+    var rows = TEACH.rows, q = TEACH.q.trim();
+    var list = q ? rows.filter(function (r) { return (r.name + ' ' + r.code).indexOf(q) >= 0; }) : rows;
+    var active = rows.filter(function (r) { return r.s.last && E.today() - r.s.last <= 7; }).length;
+    var mastered = rows.filter(function (r) { return r.s.st.mastered; }).length;
+    app.innerHTML = topbar() +
+      '<main class="dash">' +
+      '<h2>لوحة المعلم</h2>' +
+      (TEACH.err ? '<p class="err">' + TEACH.err + '</p>' : '') +
+      '<div class="kpis">' + kpi(String(rows.length), 'طالب بدأ') + kpi(String(active), 'نشط هذا الأسبوع') + kpi(String(mastered), 'أتقن الجدول') + '</div>' +
+      '<label class="field">ابحث بالاسم أو الكود<input id="tq" value="' + esc(TEACH.q) + '" autocomplete="off"></label>' +
+      '<ul class="people">' + (list.length ? list.map(function (r) {
+        return '<li><button data-act="t-stu" data-i="' + rows.indexOf(r) + '">' +
+          '<span class="pn"><b>' + esc(r.name || r.code) + '</b><small>' + t(r.code + '، ' + ago(r.s.last)) + '</small></span>' +
+          '<span class="pbar"><span class="bar"><i style="width:' + Math.round(r.s.c.colored / 45 * 100) + '%"></i></span><small>' + t(r.s.c.colored + '/45') + (r.s.c.gold ? t('، ذهبية ' + r.s.c.gold) : '') + '</small></span>' +
+          (r.s.st.mastered ? '<span class="badge">متقن</span>' : '') + '</button></li>';
+      }).join('') : '<li class="muted">' + (rows.length ? 'لا نتائج.' : 'لم يبدأ أي طالب بعد.') + '</li>') + '</ul>' +
+      '<div class="row"><button class="btn ghost" data-act="t-refresh">تحديث</button><button class="btn ghost" data-act="home">جرّب الموقع كطالب</button></div>' +
+      '</main>';
+    var tq = app.querySelector('#tq');
+    tq.addEventListener('input', function () {
+      TEACH.q = tq.value;
+      var pos = tq.selectionStart;
+      go(teacher);
+      var n = app.querySelector('#tq'); n.focus(); n.setSelectionRange(pos, pos);
+    });
+    return { teacher: true };
+  }
+
+  var PAR = { docs: null };
+  function parent() {
+    if (!PAR.docs) {
+      app.innerHTML = topbar() + '<main class="dash"><h2>أبنائي</h2><p class="note">جاري التحميل</p></main>';
+      Promise.all(USER.kids.map(function (k) { return RT.load(k.code).catch(function (e) { return { _err: e }; }); })).then(function (docs) {
+        PAR.docs = docs;
+        if (cur && cur.parent) go(parent);
+      });
+      return { parent: true };
+    }
+    app.innerHTML = topbar() +
+      '<main class="dash"><h2>أبنائي</h2>' +
+      '<p class="note">تابع تقدّم أبنائك في حفظ جدول الضرب. يدخل كل ابن بكوده هو ليتمرّن.</p>' +
+      '<ul class="people">' + USER.kids.map(function (k, i) {
+        var d = PAR.docs[i], s = d && !d._err ? summaryOf(d) : null;
+        return '<li><button data-act="p-kid" data-i="' + i + '"' + (s ? '' : ' disabled') + '>' +
+          '<span class="pn"><b>' + esc(k.name || k.code) + '</b><small>' + (s ? t(ago(s.last)) : d && d._err ? 'تعذر التحميل' : 'لم يبدأ بعد') + '</small></span>' +
+          '<span class="pbar"><span class="bar"><i style="width:' + (s ? Math.round(s.c.colored / 45 * 100) : 0) + '%"></i></span><small>' + t((s ? s.c.colored : 0) + '/45') + '</small></span>' +
+          (s && s.st.mastered ? '<span class="badge">متقن</span>' : '') + '</button></li>';
+      }).join('') + '</ul></main>';
+    return { parent: true };
+  }
+
   /* ---------- الأحداث ---------- */
   var ACT = {
     home: function () { go(home); },
+    teacher: function () { go(teacher); },
     close: closeSheet,
-    digits: function () { S.digits = S.digits === 'ar' ? 'en' : 'ar'; save(); go(home); },
-    sound: function () { S.sound = !S.sound; save(); sfx('ok'); go(home); },
+    digits: function () { S.digits = S.digits === 'ar' ? 'en' : 'ar'; writeLocal(); rerender(); },
+    sound: function () { S.sound = !S.sound; writeLocal(); sfx('ok'); rerender(); },
     tile: function (el) { tileSheet(+el.dataset.a, +el.dataset.b); },
     smart: function () { start({ mode: 'smart', len: 20 }); },
-    tables: function () { go(tables); },
-    study: function (el) { var n = +el.dataset.n; go(function () { study(n); }); },
+    station: function (el) {
+      var i = +el.dataset.i;
+      if (!E.stations(S)[i].open) { station(i); return; }
+      go(function () { station(i); return { stn: i, again: function () { ACT.station({ dataset: { i: i } }); } }; });
+    },
+    'stn-learn': function (el) {
+      var i = +el.dataset.i, x = E.stations(S)[i];
+      start({ mode: 'smart', len: x.done ? 12 : 16, keys: x.done ? x.all : x.keys, maxNew: 9, station: i });
+    },
+    'stn-game': function (el) {
+      var x = E.stations(S)[+el.dataset.i];
+      gamePicker(x.all, 'جدول ' + x.t);
+    },
+    game: function (el) { openGame(el.dataset.g); },
+    'g-pick': function (el) { var p = PICK; closeSheet(); openGame(el.dataset.g, p.keys, p.title); },
     'table-go': function (el) { var n = +el.dataset.n; start({ mode: 'table', table: n, keys: E.tableKeys(n) }); },
     missing: function () {
       var keys = learnedKeys();
       start({ mode: 'missing', len: 15, keys: keys.length >= 6 ? keys : E.FACTS });
+    },
+    boss: function () {
+      var c = E.counts(S, E.today());
+      if (c.colored < 45 && !S.mastered) {
+        openSheet('<h2>التحدي الأكبر</h2><p class="note">' + t('يُفتح بعد تلوين البلاطات كلها. لوّنت ' + c.colored + ' من 45، والطريق أمامك في رحلة الجداول.') + '</p>' +
+          '<button class="btn" data-act="close">حسنًا</button>');
+        return;
+      }
+      openSheet('<h2>التحدي الأكبر</h2>' +
+        '<p class="note">' + t('45 سؤالًا من الجدول كله، لكل سؤال 5 ثوانٍ فقط. تحتاج 42 إجابة صحيحة في الوقت لتأخذ شهادة الإتقان.') + '</p>' +
+        '<button class="btn big" data-act="boss-go">أنا مستعد</button><button class="btn ghost" data-act="close">ليس الآن</button>');
+    },
+    'boss-go': function () { start({ mode: 'boss', keys: E.FACTS, limit: 5000, pass: 42 }); },
+    'practice-missed': function () {
+      var m = cur && cur.missed ? cur.missed : [];
+      start({ mode: 'smart', len: Math.max(10, m.length * 2), keys: m.length ? m : E.FACTS });
     },
     sprint: function () {
       var keys = learnedKeys();
@@ -774,6 +1278,27 @@
     cert: function () { go(cert); },
     print: function () { window.print(); },
     share: share,
+    account: function () {
+      openSheet('<h2>' + esc(USER.name || USER.code) + '</h2>' +
+        '<p class="muted">' + t('الكود ' + USER.code) + '</p>' +
+        (USER.role === 'admin' ? '<button class="btn" data-act="teacher">لوحة المعلم</button>' : '') +
+        '<button class="btn ghost" data-act="logout">تسجيل الخروج</button>');
+    },
+    logout: function () {
+      if (pushT) push();
+      closeSheet();
+      TEACH.rows = null; PAR.docs = null;
+      var was = USER;
+      USER = null; KEY = 'ragabtable.v1'; loginErr = ''; cloudErr = false;
+      var d = S.digits, so = S.sound;
+      S = E.newState(); S.digits = d; S.sound = so;
+      if (was && was.role !== 'guest' && window.RT && RT.ok) RT.signOut(); else go(login);
+    },
+    guest: function () { startAs({ code: 'guest', role: 'guest', name: '', kids: [] }); },
+    't-stu': function (el) { var r = TEACH.rows[+el.dataset.i]; go(function () { studentDetail(r.name, r.code, r.doc, 'teacher'); }); },
+    't-refresh': function () { TEACH.rows = null; go(teacher); },
+    'p-kid': function (el) { var i = +el.dataset.i, k = USER.kids[i]; go(function () { studentDetail(k.name, k.code, PAR.docs[i], 'p-back'); }); },
+    'p-back': function () { go(parent); },
     'reset-ask': function () {
       openSheet('<h2>مسح التقدّم؟</h2><p class="note">ستعود كل البلاطات غير ملوّنة، ولا يمكن التراجع.</p>' +
         '<button class="btn danger" data-act="reset">نعم، امسح وابدأ من جديد</button>' +
@@ -783,24 +1308,35 @@
       var keep = { digits: S.digits, sound: S.sound, name: S.name };
       S = E.newState();
       S.digits = keep.digits; S.sound = keep.sound; S.name = keep.name;
-      save(); go(home);
+      save(); push(); go(home);
     }
   };
 
+  function rerender() {
+    var m = app.querySelector('main');
+    if (!m) return go(home);
+    if (m.classList.contains('dash')) return go(USER && USER.role === 'parent' ? parent : teacher);
+    if (m.classList.contains('cert-wrap')) return go(cert);
+    if (m.classList.contains('study') && cur && cur.stn != null) { var i = cur.stn; return ACT.station({ dataset: { i: i } }); }
+    go(home);
+  }
+
   document.addEventListener('click', function (e) {
+    if (e.target.closest('#gm')) return;
     var tapEl = e.target.closest('[data-tap]');
-    if (tapEl) { // اللمس يُعالج في pointerdown، وهنا لوحة المفاتيح فقط
+    if (tapEl) {
       if (e.detail === 0 && cur && cur.tap) cur.tap(tapEl);
       return;
     }
     var el = e.target.closest('[data-act]');
-    if (!el) return;
+    if (!el || el.disabled) return;
     var a = el.dataset.act;
     if (cur && cur.act && cur.act(a, el)) return;
     if (ACT[a]) ACT[a](el);
   });
 
   document.addEventListener('pointerdown', function (e) {
+    if (e.target.closest('#gm')) return;
     var el = e.target.closest('[data-tap]');
     if (!el || !cur || !cur.tap) return;
     e.preventDefault();
@@ -808,6 +1344,7 @@
   });
 
   document.addEventListener('keydown', function (e) {
+    if (document.getElementById('gm')) return;
     if (e.key === 'Escape' && sheetEl) { closeSheet(); return; }
     if (e.target && e.target.tagName === 'INPUT') return;
     if (cur && cur.key && cur.key(e)) e.preventDefault();
@@ -818,5 +1355,23 @@
     navigator.serviceWorker.register('sw.js').catch(function () { /* يعمل بدون تخزين مؤقت */ });
   }
 
-  go(home);
+  /* ---------- الإقلاع ---------- */
+  var prefs = readLocal('ragabtable.v1');
+  if (prefs) { S.digits = prefs.digits; S.sound = prefs.sound; }
+  boot();
+  (function waitCloud(n) {
+    if (window.RT) {
+      RT.onUser(function (u, err) {
+        if (u) { loginErr = ''; startAs(u); return; }
+        if (err) loginErr = err;
+        if (USER && USER.role === 'guest') return;
+        if (err === 'slow' && document.getElementById('lf')) return;
+        USER = null;
+        go(login);
+      });
+      return;
+    }
+    if (n > 60) { loginErr = 'load'; go(login); return; }
+    setTimeout(function () { waitCloud(n + 1); }, 50);
+  })(0);
 })();
