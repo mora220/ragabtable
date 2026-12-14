@@ -1,5 +1,5 @@
 /* أنماط ألعاب المغامرة، منقولة من موقع «محاكاة مقياس موهبة» (نسخة ديسمبر ٢٠٢٦) */
-#gm{--good:#0b8a7d;--bad:#d4365c;--muted:#50607a;--f-body:"Baloo Bhaijaan 2","Noto Kufi Arabic",Tahoma,sans-serif;--f-display:"Reem Kufi","Baloo Bhaijaan 2",Tahoma,sans-serif}
+#gm{--good:#0b8a7d;--bad:#d4365c;--muted:#50607a;--f-body:"Tajawal","Baloo Bhaijaan 2",Tahoma,sans-serif;--f-display:"Baloo Bhaijaan 2","Tajawal",Tahoma,sans-serif}
 html.gm-open,html.gm-open body{overflow:hidden}
 #gm{position:fixed;inset:0;z-index:900;background:#0b1026;color:#f4f6ff;font-family:var(--f-body);display:flex;flex-direction:column;-webkit-tap-highlight-color:transparent}
 #gm *{box-sizing:border-box}

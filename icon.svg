@@ -1,10 +1,10 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
-  <rect width="512" height="512" fill="#2350d8"/>
-  <g fill="#f5b61f">
+  <rect width="512" height="512" fill="#7c5cff"/>
+  <g fill="#ffc83d">
     <rect x="131" y="131" width="250" height="250"/>
     <rect x="131" y="131" width="250" height="250" transform="rotate(45 256 256)"/>
   </g>
-  <g stroke="#14233b" stroke-width="40" stroke-linecap="round">
+  <g stroke="#2b2d55" stroke-width="40" stroke-linecap="round">
     <path d="M200 200 312 312M312 200 200 312"/>
   </g>
 </svg>

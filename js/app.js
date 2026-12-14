@@ -153,6 +153,17 @@
       else if (name === 'tap') { beep(520, n, 0.04, 'sine', 0.05); }
       else if (name === 'step') { beep(392 * Math.pow(2, (step || 0) / 12 * 2), n, 0.12, 'triangle', 0.12); }
       else if (name === 'glaze') { beep(523, n, 0.1); beep(659, n + 0.09, 0.1); beep(784, n + 0.18, 0.1); beep(1047, n + 0.27, 0.3); }
+      else if (name === 'hoot') {
+        for (var h = 0; h < 2; h++) {
+          var t0 = n + h * 0.46, d = h ? 0.5 : 0.32, o = ac.createOscillator(), g = ac.createGain(), lfo = ac.createOscillator(), lg = ac.createGain(), f = ac.createBiquadFilter();
+          o.type = 'sine'; o.frequency.setValueAtTime(470, t0); o.frequency.linearRampToValueAtTime(405, t0 + d * 0.35); o.frequency.linearRampToValueAtTime(370, t0 + d);
+          lfo.frequency.value = 6.5; lg.gain.value = 7; lfo.connect(lg); lg.connect(o.frequency);
+          f.type = 'lowpass'; f.frequency.value = 1300;
+          g.gain.setValueAtTime(0, t0); g.gain.linearRampToValueAtTime(0.16, t0 + 0.06); g.gain.setValueAtTime(0.16, t0 + d * 0.6); g.gain.exponentialRampToValueAtTime(0.0001, t0 + d);
+          o.connect(f); f.connect(g); g.connect(ac.destination);
+          o.start(t0); lfo.start(t0); o.stop(t0 + d + 0.05); lfo.stop(t0 + d + 0.05);
+        }
+      }
       else if (name === 'win') { [523, 659, 784, 1047, 1319].forEach(function (f, i) { beep(f, n + i * 0.11, 0.22); }); }
     } catch (e) { /* بدون صوت */ }
   }
@@ -176,6 +187,52 @@
       u.voice = v; u.lang = v.lang; u.rate = 0.9;
       speechSynthesis.cancel(); speechSynthesis.speak(u);
     } catch (e) { /* بدون نطق */ }
+  }
+
+  /* ---------- البومة (نفس بومة مواقع المعلم محمد رجب، ملف kid/owl.json) ---------- */
+  var OWL = { lib: null, json: null, all: [] };
+  var REDUCED = window.matchMedia && matchMedia('(prefers-reduced-motion: reduce)').matches;
+  function owlLib() {
+    if (!OWL.lib) OWL.lib = new Promise(function (ok) {
+      if (window.lottie) return ok(window.lottie);
+      var sc = document.createElement('script');
+      sc.src = 'kid/lottie_light.min.js';
+      sc.onload = function () { ok(window.lottie || null); };
+      sc.onerror = function () { ok(null); };
+      document.head.appendChild(sc);
+    });
+    return OWL.lib;
+  }
+  function owlData() {
+    if (!OWL.json) OWL.json = fetch('kid/owl.json').then(function (r) { return r.ok ? r.text() : null; }).catch(function () { return null; });
+    return OWL.json;
+  }
+  function mountOwls() {
+    OWL.all = OWL.all.filter(function (a) {
+      if (a.__el.isConnected) return true;
+      try { a.destroy(); } catch (e) { /* لا شيء */ }
+      return false;
+    });
+    var els = document.querySelectorAll('.owl:not(.ld)');
+    if (!els.length) return;
+    Promise.all([owlLib(), owlData()]).then(function (r) {
+      if (!r[0] || !r[1]) return;
+      els.forEach(function (el) {
+        if (!el.isConnected || el.classList.contains('ld')) return;
+        el.classList.add('ld');
+        var a = r[0].loadAnimation({ container: el, renderer: 'svg', loop: true, autoplay: !REDUCED, animationData: JSON.parse(r[1]) });
+        if (REDUCED) a.addEventListener('DOMLoaded', function () { a.goToAndStop(Math.floor(a.totalFrames * 0.6), true); });
+        else a.goToAndPlay(Math.random() * 40, true);
+        a.__el = el; OWL.all.push(a);
+        el.classList.add('ok');
+      });
+    });
+  }
+  var owlT = 0;
+  new MutationObserver(function () { clearTimeout(owlT); owlT = setTimeout(mountOwls, 30); })
+    .observe(document.body, { childList: true, subtree: true });
+  function coach(html, cls) {
+    return '<div class="coach' + (cls ? ' ' + cls : '') + '"><span class="owl" aria-hidden="true"></span><p class="bubble">' + html + '</p></div>';
   }
 
   /* ---------- أجزاء مشتركة ---------- */
@@ -276,7 +333,7 @@
       '<main class="login">' +
       '<section class="login-hero">' +
       '<h1><span class="khatam big" aria-hidden="true"></span>جدول رجب</h1>' +
-      '<p class="lead">' + t('لوّن 45 بلاطة وتصير سيّد جدول الضرب.') + '</p>' +
+      coach(t('أهلًا! أنا بومة جدول رجب. جدول الضرب كله <b>45 بلاطة</b> بس، وهنلوّنها سوا لحد ما تتقنه.'), 'big') +
       loginDemo() +
       '</section>' +
       '<form class="login-card" id="lf" novalidate>' +
@@ -360,6 +417,11 @@
     else if (all) lead = 'لوّنت اللوحة كلها. التحدي الأكبر مفتوح لك الآن.';
     else lead = (name ? esc(name) + '، ' : '') + 'لوّنت ' + fmt(c.colored) + ' من 45 بلاطة' + (c.gold ? '، منها ' + fmt(c.gold) + ' ذهبية.' : '.');
 
+    var lead2 = '';
+    if (c.seen && !S.mastered) {
+      var nowSt = E.stations(S).filter(function (x) { return x.open && !x.done; })[0];
+      if (nowSt) lead2 = 'محطتك الآن: <b>جدول ' + nowSt.t + '</b>.';
+    }
     var note;
     if (c.due) note = cnt(c.due, 'بلاطة واحدة تحتاج', 'بلاطتان تحتاجان', 'بلاطات تحتاج', 'بلاطة تحتاج') + ' مراجعة اليوم حتى لا يبهت لونها.';
     else if (doneToday) note = 'أنهيت مهمة اليوم. العب مغامرة أو عد غدًا.';
@@ -371,7 +433,7 @@
       (cloudErr ? '<div class="banner warn" id="cloudnote">تعذر الحفظ على السحابة الآن، وتقدّمك محفوظ على هذا الجهاز وسيُرسل لاحقًا.</div>' : '') +
       '<main class="home">' +
       '<section class="hero">' +
-      '<p class="lead">' + t(lead) + '</p>' +
+      coach(t(lead + (lead2 ? ' ' + lead2 : ''))) +
       boardHTML(false) +
       '<ul class="legend">' +
       '<li><span class="tile c0 lv0"></span>جديدة</li>' +
@@ -382,6 +444,9 @@
       '</ul>' +
       '</section>' +
       '<section class="panel">' +
+      masteryHTML() +
+      (c.seen === 0 ? '<div class="place-banner">' + coach(t('تعرف بعض الجداول من قبل؟ خلّيني أختبرك <b>دقيقتين</b> وأبدأ معك من حيث وقفت.')) +
+        '<button class="btn sun" data-act="place">اختبرني يا بومة</button></div>' : '') +
       '<div class="rank">' +
       '<div class="rank-top"><b>' + rk.name + '</b><span class="stars">' + fmt(S.stars) + ' نجمة</span></div>' +
       '<div class="bar"><i style="width:' + rk.pct + '%"></i></div>' +
@@ -395,9 +460,11 @@
       '<h3 class="sec">تحديات</h3>' +
       '<nav class="modes" aria-label="تحديات">' +
       bossRow(c) +
+      modeRow('lab', 'c1', 'مختبر الأنماط', 'اكتشف أسرار كل جدول على لوحة المئة، ثم اصطد مضاعفاته بنفسك') +
       modeRow('sprint', 'c2', 'سباق الدقيقة', 'أكبر عدد من الإجابات في 60 ثانية' + (S.best.sprint ? '. رقمك القياسي ' + S.best.sprint : '')) +
       modeRow('missing', 'c3', 'العدد المخفي', '[[6 × ' + (S.digits === 'ar' ? '؟' : '?') + ' = 42]] تمهيد للقسمة') +
       modeRow('duel', 'c1', 'تحدي اثنين', 'أنت وصديقك وجهًا لوجه على جهاز واحد') +
+      (c.seen && c.colored < 45 ? modeRow('place', 'c3', 'اختبار تحديد المستوى', 'إن كنت تعرف جداول أكثر مما تلوّن، أثبت ذلك للبومة') : '') +
       '</nav>' +
       '<div class="row">' +
       '<button class="btn ghost" data-act="share">أرسل نتيجتي</button>' +
@@ -407,6 +474,20 @@
       '</main>' +
       '<footer class="foot"><p>إعداد المعلم محمد رجب.' + (USER && USER.role !== 'guest' ? ' تقدّمك محفوظ في حسابك ويتابعه معلمك.' : '') + '</p>' +
       '<button class="link" data-act="reset-ask">مسح تقدّمي والبدء من جديد</button></footer>';
+  }
+
+  function masteryHTML() {
+    var p = E.mastery(S), C = 2 * Math.PI * 40, c = E.counts(S, E.today());
+    var steps = [c.colored >= 15, c.colored >= 30, c.colored === 45, c.gold === 45, !!S.mastered];
+    var msg = S.mastered && c.gold === 45 ? 'متقن تمامًا. أنت أسطورة الضرب.'
+      : S.mastered ? 'اجتزت التحدي الأكبر. بقي الذهب.'
+      : c.colored === 45 ? 'التحدي الأكبر في انتظارك.'
+      : 'الإتقان = كل البلاطات ذهبية + التحدي الأكبر.';
+    return '<div class="mastery"><div class="ring"><svg viewBox="0 0 100 100" aria-hidden="true"><defs><linearGradient id="rg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#20c690"/><stop offset="1" stop-color="#7c5cff"/></linearGradient></defs>' +
+      '<circle class="bk" cx="50" cy="50" r="40"/><circle class="pr" cx="50" cy="50" r="40" stroke-dasharray="' + C.toFixed(1) + '" stroke-dashoffset="' + (C * (1 - p / 100)).toFixed(1) + '"/></svg>' +
+      '<b>' + fmt(p) + '٪</b></div>' +
+      '<div class="mastery-txt"><b>نسبة إتقانك</b><small>' + t(msg) + '</small>' +
+      '<span class="steps" aria-hidden="true">' + steps.map(function (x) { return '<i class="' + (x ? 'on' : '') + '"></i>'; }).join('') + '</span></div></div>';
   }
 
   function modeRow(act, color, title, desc, extra) {
@@ -507,7 +588,7 @@
   /* ---------- شاشة التمرين (كل الأوضاع التي فيها لوحة أرقام) ---------- */
   function drill(opts) {
     var ses = new E.Session(S, opts);
-    var sprint = opts.mode === 'sprint', boss = opts.mode === 'boss', fast = sprint || boss;
+    var sprint = opts.mode === 'sprint', boss = opts.mode === 'boss', place = opts.mode === 'place', timed = boss || place, fast = sprint || timed, missRun = 0;
     var q = null, buf = '', locked = true, fixing = false, dead = false, t0 = 0;
     var clock = null, endAt = 0, timers = [], qTimer = 0, grow = null;
 
@@ -517,7 +598,7 @@
     });
     pad += '<button class="key alt" data-tap="back" aria-label="مسح">⌫</button>' +
       '<button class="key" data-tap="d" data-d="0">' + fmt(0) + '</button>' +
-      '<button class="key alt idk" data-tap="idk">' + (boss ? 'تخطَّ' : 'لا أعرف') + '</button>';
+      '<button class="key alt idk" data-tap="idk">' + (boss ? 'تخطَّ' : place ? 'لا أعرفها' : 'لا أعرف') + '</button>';
 
     app.innerHTML =
       '<div class="drill' + (boss ? ' bossmode' : '') + '">' +
@@ -525,6 +606,7 @@
       '<button class="x" data-act="quit" aria-label="خروج">✕</button>' +
       '<div class="prog" aria-hidden="true"><i id="prog"></i></div>' +
       '<span class="tally" id="tally"></span>' +
+      '<span class="owl" aria-hidden="true"></span>' +
       '</header>' +
       '<div class="combo" id="combo" aria-hidden="true"></div>' +
       '<div class="stage" id="stage"></div>' +
@@ -547,6 +629,7 @@
       if (sprint) { tally.textContent = fmt(ses.correct); return; }
       prog.style.width = Math.min(100, Math.round(ses.total / ses.len * 100)) + '%';
       if (boss) { tally.textContent = fmt(ses.correct) + '/' + fmt(ses.len); return; }
+      if (place) { tally.textContent = ''; return; }
       var owed = ses.debts.filter(function (d) { return !d.soft; }).length;
       tally.textContent = owed ? 'عليك ' + fmt(owed) : '';
       tally.title = owed ? 'حقائق أخطأت فيها وسترجع لك حتى تتقنها' : '';
@@ -582,7 +665,7 @@
       stage.className = 'stage teaching';
       stage.innerHTML =
         '<div class="card">' +
-        '<h2>بلاطة جديدة: ابنِها بنفسك</h2>' +
+        coach(t('بلاطة جديدة! <b>ابنِها معي</b> صفًّا صفًّا.')) +
         '<p class="eq-full" id="teq" dir="' + eqDir() + '">' + fmt(q.a) + ' × ' + fmt(q.b) + ' = <span class="slot empty">' + (S.digits === 'ar' ? '؟' : '?') + '</span></p>' +
         bd.html +
         '<p class="note" id="tnote">' + t('اضغط لتضيف صفًّا فيه ' + bd.cols) + '</p>' +
@@ -617,8 +700,9 @@
       root.classList.remove('teachmode');
       grow = null;
       stage.className = 'stage';
-      var dur = boss ? opts.limit : E.FAST_MS;
+      var dur = timed ? opts.limit : E.FAST_MS;
       stage.innerHTML =
+        (place && ses.total === 0 ? coach('أجب بسرعة. التي لا تعرفها اضغط «لا أعرفها» ولا تقلق.') : '') +
         (sprint ? '' : '<div class="fuse' + (boss ? ' hot' : '') + '" aria-hidden="true"><i style="animation-duration:' + dur + 'ms"></i></div>') +
         eqHTML() +
         '<p class="msg" id="msg" aria-live="polite">' + (q.debt ? 'هذه رجعت لك. ركّز.' : '') + '</p>';
@@ -626,7 +710,7 @@
       locked = false;
       t0 = performance.now();
       if (sprint && !clock) startClock();
-      if (boss) qTimer = setTimeout(function () { if (!dead && !locked) submit(null, true); }, opts.limit);
+      if (timed) qTimer = setTimeout(function () { if (!dead && !locked) submit(null, true); }, opts.limit);
     }
 
     function startClock() {
@@ -655,6 +739,9 @@
       var r = ses.answer(q, v, performance.now() - t0);
       save();
       stage.classList.add('answered');
+      missRun = r.correct ? 0 : missRun + 1;
+      root.classList.remove('hop', 'tilt'); void root.offsetWidth;
+      root.classList.add(r.correct ? 'hop' : 'tilt');
       if (r.correct) { run++; right(r); } else { run = 0; wrong(timedOut); }
       paintCombo();
     }
@@ -666,6 +753,7 @@
       if (r.g.gold) msg.innerHTML = t('بلاطة [[' + p[0] + ' × ' + p[1] + ']] صارت ذهبية');
       else if (r.g.colored) msg.innerHTML = t('لوّنت بلاطة [[' + p[0] + ' × ' + p[1] + ']]');
       else if (boss) msg.textContent = '';
+      else if (place) msg.textContent = r.fast ? 'تعرفها!' : 'صحيحة، وستتدرب على سرعتها';
       else msg.textContent = r.fast ? (run >= 5 ? 'لا أحد يوقفك' : 'سريع وصحيح') : 'صحيح، والمرة القادمة أسرع';
       if (big) stage.classList.add('glazed');
       sfx(big ? 'glaze' : 'ok');
@@ -682,7 +770,8 @@
         slot.textContent = fmt(q.answer); slot.classList.remove('empty'); slot.classList.add('bad');
         if (timedOut) app.querySelector('#msg').textContent = 'انتهى الوقت';
         paintTop();
-        return later(ask, 1100);
+        // في تحديد المستوى: خمسة أخطاء متتالية تعني أن الباقي جديد عليه، فلا داعي للإطالة
+        return later(place && missRun >= 5 ? finish : ask, place ? 700 : 1100);
       }
       // التصحيح بالنقل: يرى الحقيقة كاملة ثم يكتبها بيده قبل أن يكمل
       stage.innerHTML =
@@ -726,6 +815,7 @@
         extra.stamp = !S.stamps[opts.table];
         S.stamps[opts.table] = 1;
       }
+      if (place) extra.colored = sum.colored.length;
       if (boss) {
         extra.pass = sum.correct >= opts.pass;
         extra.first = extra.pass && !S.mastered;
@@ -784,7 +874,17 @@
     var head, body = '', mode = opts.mode, win = false;
     var c = E.counts(S, E.today());
 
-    if (mode === 'boss') {
+    if (mode === 'place') {
+      var stp = E.stations(S), nxt = stp.filter(function (x) { return !x.done; })[0];
+      win = extra.colored > 0;
+      head = extra.colored ? 'عرفتُ مستواك!' : 'سنبدأ من البداية معًا';
+      body += '<p class="note">' + t(extra.colored
+        ? 'تعرف ' + tiles(extra.colored) + ' بسرعة، فلوّنتها لك. سأراجعها معك غدًا لأتأكد أنها ثابتة.'
+        : 'لا مشكلة أبدًا. جدول الضرب كله 45 بلاطة، وسنبنيها واحدة واحدة.') + '</p>';
+      if (sum.colored.length) body += miniTiles(sum.colored);
+      if (nxt) body += '<p class="note strong">' + t('محطتك: جدول ' + nxt.t) + '</p>';
+      opts.next = nxt;
+    } else if (mode === 'boss') {
       win = extra.pass;
       head = extra.pass ? (extra.first ? 'أنت متقن لجدول الضرب' : 'ما زلت متقنًا') : 'اقتربت';
       body += '<p class="big-score">' + t(sum.correct + ' / 45') + '</p>';
@@ -810,14 +910,14 @@
         : 'تمرين كامل. أحسنت';
     }
 
-    if (sum.colored.length && mode !== 'boss') body += miniTiles(sum.colored);
+    if (sum.colored.length && mode !== 'boss' && mode !== 'place') body += miniTiles(sum.colored);
     if (mode !== 'sprint' && mode !== 'boss' && sum.gold.length && sum.colored.length) {
       body += '<p class="note">' + t('وصارت ' + tiles(sum.gold.length) + ' ذهبية.') + '</p>';
     }
-    if (sum.total && mode !== 'boss') {
+    if (sum.total && mode !== 'boss' && mode !== 'place') {
       body += '<p class="line">' + t(sum.correct + ' صحيحة من ' + sum.total + '، منها ' + sum.fast + ' سريعة.') + '</p>';
     }
-    if (sum.hardest && mode !== 'boss') {
+    if (sum.hardest && mode !== 'boss' && mode !== 'place') {
       var p = E.parse(sum.hardest);
       body += '<div class="hard"><h3>أكثر واحدة تعبتك</h3>' +
         '<p class="eq-full" dir="' + eqDir() + '">' + fmt(p[0]) + ' × ' + fmt(p[1]) + ' = ' + fmt(p[0] * p[1]) + '</p>' +
@@ -833,8 +933,9 @@
       body += '<p class="note strong">اكتملت اللوحة. التحدي الأكبر مفتوح لك الآن.</p>';
     }
 
-    var again = { smart: 'مهمة أخرى', sprint: 'سباق آخر', missing: 'مرة أخرى', table: 'أعد الاختبار', boss: 'أعد التحدي' }[mode];
+    var again = { smart: 'مهمة أخرى', sprint: 'سباق آخر', missing: 'مرة أخرى', table: 'أعد الاختبار', boss: 'أعد التحدي', place: 'أعد الاختبار' }[mode];
     var btns = '';
+    if (mode === 'place' && opts.next) btns += '<button class="btn big" data-act="station" data-i="' + opts.next.i + '">' + t('ابدأ محطة جدول ' + opts.next.t) + '</button>';
     if (mode === 'boss' && extra.pass) btns += '<button class="btn big" data-act="cert">شهادة الإتقان</button>';
     if (mode === 'boss' && !extra.pass && extra.missed.length) btns += '<button class="btn big" data-act="practice-missed">تدرّب على ما فاتك</button>';
     if (opened) btns += '<button class="btn big" data-act="station" data-i="' + opened.i + '">' + t('اذهب إلى جدول ' + opened.t) + '</button>';
@@ -843,9 +944,10 @@
     app.innerHTML = topbar() +
       '<main class="result' + (win ? ' win' : '') + '">' +
       (win ? '<canvas class="confetti" id="conf" aria-hidden="true"></canvas>' : '') +
-      '<h2>' + t(head) + '</h2>' + body +
+      '<div class="coach big"><span class="owl" aria-hidden="true"></span><h2 class="bubble">' + t(head) + '</h2></div>' + body +
       '<div class="col">' + btns + '</div></main>';
     sfx(win ? 'win' : 'ok');
+    if (win) setTimeout(function () { sfx('hoot'); }, 700);
     if (win) confetti(app.querySelector('#conf'));
     return {
       again: function () { start(opts); },
@@ -1212,6 +1314,82 @@
     return { parent: true };
   }
 
+  /* ---------- مختبر الأنماط: لوحة المئة ---------- */
+  var PATTERN = {
+    2: 'مضاعفات 2 هي الأعداد الزوجية: آحادها دائمًا 0 أو 2 أو 4 أو 6 أو 8.',
+    3: 'اجمع رقمي أي مضاعف للـ3 تجد الناتج 3 أو 6 أو 9: مثلًا 27 ← [[2 + 7 = 9]].',
+    4: 'مضاعفات 4 كلها زوجية، وهي «كل ثاني» عدد من مضاعفات 2.',
+    5: 'آحاد مضاعفات 5 دائمًا 0 أو 5، فتظهر في عمودين فقط.',
+    6: 'مضاعفات 6 زوجية ومن مضاعفات 3 في الوقت نفسه.',
+    7: 'آحاد مضاعفات 7 لا تتكرر أبدًا حتى 70: 7، 4، 1، 8، 5، 2، 9، 6، 3، 0.',
+    8: 'كل مضاعف للـ8 هو ضعف مضاعف للـ4: [[4 × 6 = 24]] إذن [[8 × 6 = 48]].',
+    9: 'العشرات تزيد واحدًا والآحاد تنقص واحدًا، فتنزل قطريًّا، ومجموع الرقمين دائمًا 9.',
+    10: 'مضاعفات 10 كلها تنتهي بصفر، وتقف في عمود واحد.'
+  };
+  function lab() {
+    var n = 0, mode = 'see', found = {}, timers = [], dead = false;
+    function later(fn, ms) { timers.push(setTimeout(function () { if (!dead) fn(); }, ms)); }
+    var pick = '';
+    for (var k = 2; k <= 10; k++) pick += '<button data-act="lab-n" data-n="' + k + '" aria-pressed="false">' + fmt(k) + '</button>';
+    var grid = '';
+    for (var v = 1; v <= 100; v++) grid += '<button data-act="lab-cell" data-v="' + v + '" aria-label="' + v + '">' + fmt(v) + '</button>';
+    app.innerHTML = topbar() +
+      '<main class="lab"><h2>مختبر الأنماط</h2>' +
+      '<div id="lcoach">' + coach('اختر جدولًا، وسأريك سرّه على لوحة المئة.') + '</div>' +
+      '<div class="picker">' + pick + '</div>' +
+      '<div class="skip" id="skip" dir="' + eqDir() + '"></div>' +
+      '<div class="hgrid" dir="' + eqDir() + '">' + grid + '</div>' +
+      '<div class="row"><button class="btn ghost" data-act="lab-hunt" disabled>دورك: اصطد المضاعفات</button>' +
+      '<button class="btn ghost" data-act="home">لوحتي</button></div></main>';
+    var cells = app.querySelectorAll('.hgrid button'), skip = app.querySelector('#skip'), lc = app.querySelector('#lcoach'), hunt = app.querySelector('[data-act="lab-hunt"]');
+    function say(h) { lc.innerHTML = coach(h); }
+    function clear() { timers.forEach(clearTimeout); timers = []; cells.forEach(function (c) { c.className = ''; }); skip.innerHTML = ''; }
+    function show(m) {
+      n = m; mode = 'see'; found = {}; clear();
+      app.querySelectorAll('.picker button').forEach(function (b) { b.setAttribute('aria-pressed', +b.dataset.n === m); });
+      say(t('شاهد مضاعفات ' + m + ' وهي تضيء...'));
+      for (var i = 1; i * m <= 100; i++) (function (i) {
+        later(function () {
+          var c = cells[i * m - 1];
+          c.className = 'hit' + (i > 10 ? ' alt' : '');
+          if (i <= 10) skip.insertAdjacentHTML('beforeend', '<span>' + fmt(i * m) + '</span>');
+          sfx('step', Math.min(i, 12));
+        }, i * 170);
+      })(i);
+      later(function () { say(t(PATTERN[m])); hunt.disabled = false; }, (Math.floor(100 / m) + 1) * 170);
+    }
+    function huntStart() {
+      mode = 'hunt'; found = {}; clear(); hunt.disabled = true;
+      say(t('دورك! اضغط كل مضاعفات ' + n + ' من ' + n + ' إلى ' + (10 * n) + '. عددها 10.'));
+    }
+    function tap(v) {
+      if (mode !== 'hunt') return;
+      var c = cells[v - 1];
+      if (v % n === 0 && v <= 10 * n) {
+        if (found[v]) return;
+        found[v] = 1; c.className = 'found'; sfx('ok');
+        var got = Object.keys(found).length;
+        if (got === 10) {
+          mode = 'done'; S.stars += 5; save();
+          say(t('اصطدتها كلها! +5 نجوم. جرّب جدولًا آخر.')); sfx('win'); later(function () { sfx('hoot'); }, 600);
+          hunt.disabled = false;
+        } else say(t('أحسنت! بقي ' + (10 - got) + '.'));
+      } else {
+        c.classList.remove('nope'); void c.offsetWidth; c.classList.add('nope'); sfx('bad');
+        say(t(v + ' ليس من مضاعفات ' + n + '. ' + (v % n ? 'لو قسمته على ' + n + ' يبقى باقٍ.' : 'هو أكبر من [[10 × ' + n + ']].')));
+      }
+    }
+    return {
+      act: function (a, el) {
+        if (a === 'lab-n') { show(+el.dataset.n); return true; }
+        if (a === 'lab-hunt') { if (n) huntStart(); return true; }
+        if (a === 'lab-cell') { tap(+el.dataset.v); return true; }
+        return false;
+      },
+      destroy: function () { dead = true; timers.forEach(clearTimeout); }
+    };
+  }
+
   /* ---------- الأحداث ---------- */
   var ACT = {
     home: function () { go(home); },
@@ -1248,10 +1426,17 @@
           '<button class="btn" data-act="close">حسنًا</button>');
         return;
       }
-      openSheet('<h2>التحدي الأكبر</h2>' +
+      openSheet(coach('أنا واثقة فيك! خذ نفسًا عميقًا.', 'big') + '<h2>التحدي الأكبر</h2>' +
         '<p class="note">' + t('45 سؤالًا من الجدول كله، لكل سؤال 5 ثوانٍ فقط. تحتاج 42 إجابة صحيحة في الوقت لتأخذ شهادة الإتقان.') + '</p>' +
         '<button class="btn big" data-act="boss-go">أنا مستعد</button><button class="btn ghost" data-act="close">ليس الآن</button>');
     },
+    place: function () {
+      openSheet(coach(t('سأسألك حتى 45 سؤالًا من الأسهل للأصعب، لكل سؤال 6 ثوانٍ. ما تعرفه بسرعة ألوّنه لك فورًا.'), 'big') +
+        '<button class="btn big" data-act="place-go">ابدأ</button><button class="btn ghost" data-act="close">ليس الآن</button>');
+      sfx('hoot');
+    },
+    'place-go': function () { start({ mode: 'place', keys: E.placeKeys(), limit: 6000 }); },
+    lab: function () { go(lab); },
     'boss-go': function () { start({ mode: 'boss', keys: E.FACTS, limit: 5000, pass: 42 }); },
     'practice-missed': function () {
       var m = cur && cur.missed ? cur.missed : [];
@@ -1317,6 +1502,7 @@
     if (!m) return go(home);
     if (m.classList.contains('dash')) return go(USER && USER.role === 'parent' ? parent : teacher);
     if (m.classList.contains('cert-wrap')) return go(cert);
+    if (m.classList.contains('lab')) return go(lab);
     if (m.classList.contains('study') && cur && cur.stn != null) { var i = cur.stn; return ACT.station({ dataset: { i: i } }); }
     go(home);
   }

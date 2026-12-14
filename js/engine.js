@@ -53,6 +53,12 @@
       pct: next ? Math.round((stars - RANKS[i].at) / (next.at - RANKS[i].at) * 100) : 100 };
   }
 
+  function placeKeys(rand) {
+    var out = [];
+    STATIONS.forEach(function (st) { out = out.concat(shuffle(st.keys.slice(), rand)); });
+    return out;
+  }
+
   function stations(state) {
     var prevDone = true;
     return STATIONS.map(function (st, i) {
@@ -151,6 +157,28 @@
     };
   }
 
+  /* تحديد المستوى: من يجيب بسرعة وصواب تتلوّن بلاطته فورًا (وتُراجَع غدًا للتأكد)،
+     ومن يجيب ببطء تُعلَّم «يتعلمها»، والخطأ لا يُحسب عليه لأنه لم يتعلّم بعد */
+  function placeGrade(state, k, correct, ms, day) {
+    var f = get(state, k), before = f.lv;
+    f.n++;
+    if (correct) {
+      f.ok++;
+      f.ms = Math.round(ms);
+      if (ms <= FAST_MS) { f.lv = Math.max(f.lv, 3); if (before < 3) f.due = day + 1; }
+      else f.lv = Math.max(f.lv, 1);
+      state.stars += 1;
+    }
+    return { before: before, after: f.lv, fast: correct && ms <= FAST_MS, colored: before < 3 && f.lv >= 3, gold: false, lost: false };
+  }
+
+  /* نسبة الإتقان: مستوى كل بلاطة من ٥، والتحدي الأكبر يكمل آخر ١٠٪ */
+  function mastery(state) {
+    var sum = 0;
+    FACTS.forEach(function (k) { var f = state.facts[k]; sum += f ? Math.min(f.lv, 5) : 0; });
+    return Math.round(sum / (45 * 5) * 90) + (state.mastered ? 10 : 0);
+  }
+
   function counts(state, day) {
     var c = { seen: 0, learning: 0, colored: 0, gold: 0, due: 0 };
     FACTS.forEach(function (k) {
@@ -211,8 +239,8 @@
     this.day = opts.day || today();
     this.rand = opts.rand || Math.random;
     this.keys = opts.keys ? opts.keys.slice() : FACTS.slice();
-    this.fixed = this.mode === 'table' || this.mode === 'boss'; // كل حقيقة مرة واحدة بالترتيب
-    if (this.fixed) shuffle(this.keys, this.rand);
+    this.fixed = this.mode === 'table' || this.mode === 'boss' || this.mode === 'place'; // كل حقيقة مرة واحدة
+    if (this.mode === 'table' || this.mode === 'boss') shuffle(this.keys, this.rand);
     this.len = this.fixed ? this.keys.length : (opts.len || 20);
     this.maxNew = opts.maxNew || 8;
     this.asked = 0; this.step = 0; this.last = null;
@@ -229,6 +257,7 @@
       (this.mode === 'smart' && f.lv >= 3 && !flags.debt && r() < 0.3);
     var hide = missing ? (r() < 0.5 ? 0 : 1) : 2;
     var teach = this.mode === 'smart' && f.lv === 0 && f.n === 0;
+    if (this.mode === 'place') hide = 2;
     if (teach) this.newCount++;
     this.last = k;
     return {
@@ -307,7 +336,7 @@
 
   Session.prototype.answer = function (q, value, ms) {
     var ok = value === q.answer;
-    var g = grade(this.s, q.k, ok, ms, this.day);
+    var g = this.mode === 'place' ? placeGrade(this.s, q.k, ok, ms, this.day) : grade(this.s, q.k, ok, ms, this.day);
     this.total++;
     if (ok) { this.correct++; if (g.fast) this.fast++; }
     if (g.colored && this.colored.indexOf(q.k) < 0) this.colored.push(q.k);
@@ -318,7 +347,7 @@
     }
     if (!ok) this.miss[q.k] = (this.miss[q.k] || 0) + 1;
 
-    if (this.mode !== 'sprint' && this.mode !== 'boss') {
+    if (this.mode !== 'sprint' && this.mode !== 'boss' && this.mode !== 'place') {
       var idx = -1;
       for (var i = 0; i < this.debts.length; i++) if (this.debts[i].k === q.k) idx = i;
       if (!ok) {
@@ -348,7 +377,7 @@
 
   var api = {
     FACTS: FACTS, ORDER: ORDER, FAST_MS: FAST_MS, STATIONS: STATIONS, RANKS: RANKS,
-    rank: rank, stations: stations, weakest: weakest, merge: merge,
+    rank: rank, stations: stations, weakest: weakest, merge: merge, mastery: mastery, placeGrade: placeGrade, placeKeys: placeKeys,
     key: key, parse: parse, today: today, newState: newState, get: get,
     grade: grade, counts: counts, markDay: markDay, streakNow: streakNow,
     shuffle: shuffle, tableKeys: tableKeys, options: options, Session: Session
