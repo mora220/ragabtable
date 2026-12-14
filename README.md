@@ -11,26 +11,7 @@
 - **المعلم** بكود الإدارة: لوحة فيها كل الطلاب، نسبة الإتقان، آخر تمرين، وأكثر الحقائق التي يخطئ فيها كل طالب.
 - **جرّب بدون حساب**: يحفظ على الجهاز فقط.
 
-التقدّم يُحفظ على الجهاز فورًا، ثم يُرسل إلى Firestore في المجموعة `tableProgress` (مستند لكل طالب باسم كوده). إن انقطع الاتصال يبقى على الجهاز ويُرسل لاحقًا.
-
-### قاعدة Firestore المطلوبة
-
-المجموعة `tableProgress` جديدة، فيلزم إضافة هذه القاعدة داخل `match /databases/{database}/documents` في Firestore Rules:
-
-```
-match /tableProgress/{code} {
-  // الطالب يقرأ ويكتب مستنده هو فقط
-  allow read, write: if request.auth != null
-    && request.auth.token.email == code + '@ragabweb.com';
-  // المعلم يقرأ الجميع
-  allow read: if request.auth != null
-    && request.auth.token.email == '1411@ragabweb.com';
-  // ولي الأمر يقرأ مستندات أبنائه
-  allow read: if request.auth != null
-    && exists(/databases/$(database)/documents/students/$(code))
-    && get(/databases/$(database)/documents/students/$(code)).data.parentCode + '@ragabweb.com' == request.auth.token.email;
-}
-```
+التقدّم يُحفظ على الجهاز فورًا، ثم يُرسل إلى Firestore في مستند الطالب نفسه في `trainingUsers/{الكود}` (المستند الذي يستخدمه موقع موهبة تيست)، داخل الحقل `table` فقط، فلا يلمس بيانات موهبة تيست ولا يحتاج أي قاعدة جديدة. إن انقطع الاتصال يبقى على الجهاز ويُرسل لاحقًا.
 
 ## طريق الإتقان
 

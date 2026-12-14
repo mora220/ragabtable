@@ -1,9 +1,14 @@
 /* الربط بفايربيز منصة الأستاذ محمد رجب (نفس مشروع رجب ويب وموهبة تيست ونفس الحسابات).
    الطالب يدخل بكوده وكلمة مروره، وولي الأمر بكود ولي الأمر، والمعلم بكود الإدارة.
-   التقدّم يُحفظ في المجموعة tableProgress، مستند لكل طالب باسم كوده. */
+   التقدّم يُحفظ في trainingUsers/{الكود} (نفس مستند الطالب في موهبة تيست، والصلاحيات تسمح به)
+   داخل الحقل table كنص JSON، فلا يلمس بيانات موهبة تيست. */
 const FB = "https://www.gstatic.com/firebasejs/10.7.1/";
 const firebaseConfig = { apiKey: "AIzaSyAlmVnaD2CnBHJqF9ZpZ1EyJp-CvmqdSAQ", authDomain: "ragabweb-c243a.firebaseapp.com", projectId: "ragabweb-c243a" };
-const DOMAIN = "@ragabweb.com", ADMIN_CODE = "1411", COL = "tableProgress";
+const DOMAIN = "@ragabweb.com", ADMIN_CODE = "1411", COL = "trainingUsers";
+function unpack(d, id) {
+  if (!d || !d.table) return null;
+  try { const t = JSON.parse(d.table); if (!t.code) t.code = id || d.code; return t; } catch (e) { return null; }
+}
 
 let listener = null, last;
 const tell = (u, err) => { last = [u, err]; if (listener) listener(u, err); };
@@ -27,9 +32,9 @@ Object.assign(window.RT, {
   ok: true,
   signIn: (code, pass) => A.signInWithEmailAndPassword(auth, String(code).trim() + DOMAIN, pass),
   signOut: () => A.signOut(auth),
-  load: code => F.getDoc(F.doc(db, COL, String(code))).then(x => x.exists() ? x.data() : null),
-  save: (code, doc) => F.setDoc(F.doc(db, COL, String(code)), doc),
-  all: () => F.getDocs(F.collection(db, COL)).then(x => x.docs.map(data)),
+  load: code => F.getDoc(F.doc(db, COL, String(code))).then(x => unpack(x.exists() ? x.data() : null)),
+  save: (code, doc) => F.setDoc(F.doc(db, COL, String(code)), { code: String(code), table: JSON.stringify(doc), tableAt: Date.now() }, { merge: true }),
+  all: () => F.getDocs(F.collection(db, COL)).then(x => x.docs.map(d => unpack(d.data(), d.id)).filter(Boolean)),
   students: async () => {
     const [a, b] = await Promise.all([
       F.getDocs(F.collection(db, "students")),
