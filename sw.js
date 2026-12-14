@@ -1,6 +1,6 @@
 /* يجعل الموقع يعمل بدون إنترنت بعد أول زيارة.
    الشبكة أولًا دائمًا، حتى تصل التحديثات فور رفعها، والنسخة المخزنة عند انقطاع الاتصال فقط. */
-var CACHE = 'ragabtable-v2';
+var CACHE = 'ragabtable-v3';
 var FILES = ['./', 'index.html', 'css/style.css', 'js/engine.js', 'js/games.js', 'js/cloud.js', 'js/app.js', 'css/games.css', 'icon.svg', 'icon-192.png', 'manifest.webmanifest'];
 
 self.addEventListener('install', function (e) {
